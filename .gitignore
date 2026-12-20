@@ -1,0 +1,58 @@
+# Generated recompiled C++ (regenerate with ps2_recomp)
+generated/
+
+# Build trees
+out/
+build/
+bin/
+intermediate/
+
+# Visual Studio / CMake
+.vs/
+.vscode/
+.idea/
+CMakeUserPresets.json
+compile_commands.json
+*.user
+*.suo
+*.opensdf
+*.sdf
+
+# Build outputs
+*.exe
+*.dll
+*.lib
+*.pdb
+*.ilk
+*.exp
+*.obj
+*.o
+*.tlog
+*.ipch
+*.log
+
+# Python helper caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local game data must never be committed
+*.iso
+*.bin
+*.elf
+*.xdelta
+SLPS_258.50
+KimiKiss_extractediso/
+.local/
+mods/
+mc0/
+mc0_mod/
+mc1/
+
+# Runtime artifacts
+imgui.ini
+kimikiss.ini
+ps2_log.txt
+gs_vulkan_test.*
+run_menu*.txt
