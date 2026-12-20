@@ -449,6 +449,9 @@ if(PS2X_VULKAN_AVAILABLE)
         "${PS2X_GS_SHADER_OUT}/gs2d_frag_spv.h"
         "${PS2X_GS_SHADER_OUT}/gs_present_vert_spv.h"
         "${PS2X_GS_SHADER_OUT}/gs_present_frag_spv.h"
+        "${PS2X_GS_SHADER_OUT}/anime4k_prep_frag_spv.h"
+        "${PS2X_GS_SHADER_OUT}/anime4k_cnn_frag_spv.h"
+        "${PS2X_GS_SHADER_OUT}/anime4k_d2s_frag_spv.h"
     )
 
     add_custom_command(
@@ -497,6 +500,43 @@ if(PS2X_VULKAN_AVAILABLE)
             "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gs_present.frag"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gs_present.frag"
         COMMENT "Compiling GS present fragment shader"
+        VERBATIM
+    )
+
+    # [kimikiss-recomp] Optional Anime4K v3.2/v4 Upscale-CNN-x2 (M) Vulkan shaders.
+    add_custom_command(
+        OUTPUT "${PS2X_GS_SHADER_OUT}/anime4k_prep_frag_spv.h"
+        COMMAND "${PS2X_GLSLANG_VALIDATOR}"
+            --vn anime4k_prep_frag_spv
+            -V --target-env vulkan1.2
+            -o "${PS2X_GS_SHADER_OUT}/anime4k_prep_frag_spv.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/anime4k_prep.frag"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/anime4k_prep.frag"
+        COMMENT "Compiling Anime4K prep fragment shader"
+        VERBATIM
+    )
+
+    add_custom_command(
+        OUTPUT "${PS2X_GS_SHADER_OUT}/anime4k_cnn_frag_spv.h"
+        COMMAND "${PS2X_GLSLANG_VALIDATOR}"
+            --vn anime4k_cnn_frag_spv
+            -V --target-env vulkan1.2
+            -o "${PS2X_GS_SHADER_OUT}/anime4k_cnn_frag_spv.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/anime4k_cnn.frag"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/anime4k_cnn.frag"
+        COMMENT "Compiling Anime4K CNN fragment shader"
+        VERBATIM
+    )
+
+    add_custom_command(
+        OUTPUT "${PS2X_GS_SHADER_OUT}/anime4k_d2s_frag_spv.h"
+        COMMAND "${PS2X_GLSLANG_VALIDATOR}"
+            --vn anime4k_d2s_frag_spv
+            -V --target-env vulkan1.2
+            -o "${PS2X_GS_SHADER_OUT}/anime4k_d2s_frag_spv.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/anime4k_d2s.frag"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/anime4k_d2s.frag"
+        COMMENT "Compiling Anime4K depth-to-space fragment shader"
         VERBATIM
     )
 

@@ -124,6 +124,7 @@ On the clean JP ISO, `check` reports `size=0x402927 count=386 B0=0x1B8E`.
 | `PS2X_ASPECT=4:3\|integer\|16:9-crop\|16:9-stretch` | Presentation aspect ratio |
 | `PS2X_CROP_BIAS=0.0..1.0` | Vertical crop bias for `16:9-crop` (default `0.85`) |
 | `PS2X_FILTER=nearest\|bilinear\|sharp-bilinear\|bicubic` | Swapchain presentation filter |
+| `PS2X_ANIME4K=off\|characters\|full-frame` | Optional Anime4K 2x CNN upscaler |
 | `PS2X_SCANLINES=0.0..1.0` | CRT scanline intensity |
 | `PS2X_VSYNC=0\|1` | Swapchain VSync (`FIFO` vs `IMMEDIATE`/`MAILBOX`) |
 | `PS2X_MAX_FPS=<n>` | Host presentation cap (default `60`; `0` uncapped) |

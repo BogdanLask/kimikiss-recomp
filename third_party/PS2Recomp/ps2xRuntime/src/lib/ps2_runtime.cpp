@@ -721,6 +721,7 @@ bool PS2Runtime::saveHostConfig()
     m_hostConfig.cropBiasY = opts.cropBiasY;
     m_hostConfig.internalScale = opts.internalScale;
     m_hostConfig.filterMode = opts.filterMode;
+    m_hostConfig.anime4kMode = opts.anime4kMode;
     m_hostConfig.scanlineIntensity = opts.scanlineIntensity;
     m_hostConfig.vsync = opts.vsync;
 
@@ -760,6 +761,7 @@ void PS2Runtime::resetHostConfigDefaults()
     opts.cropBiasY = m_hostConfig.cropBiasY;
     opts.internalScale = m_hostConfig.internalScale;
     opts.filterMode = m_hostConfig.filterMode;
+    opts.anime4kMode = m_hostConfig.anime4kMode;
     opts.linearFilter = (opts.filterMode != GSPresentFilterMode::Nearest);
     opts.scanlineIntensity = m_hostConfig.scanlineIntensity;
     opts.vsync = m_hostConfig.vsync;
@@ -1301,6 +1303,7 @@ bool PS2Runtime::initialize(const char *title)
             initOpts.cropBiasY = m_hostConfig.cropBiasY;
             initOpts.internalScale = m_hostConfig.internalScale;
             initOpts.filterMode = m_hostConfig.filterMode;
+            initOpts.anime4kMode = m_hostConfig.anime4kMode;
             initOpts.linearFilter = (initOpts.filterMode != GSPresentFilterMode::Nearest);
             initOpts.scanlineIntensity = m_hostConfig.scanlineIntensity;
             initOpts.vsync = m_hostConfig.vsync;

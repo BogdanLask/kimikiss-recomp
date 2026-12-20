@@ -112,6 +112,32 @@ namespace
         }
     }
 
+    GSAnime4KMode parseAnime4KMode(const std::string &raw, GSAnime4KMode fallback)
+    {
+        const std::string v = toLowerAscii(trimWhitespace(raw));
+        if (v == "off" || v == "0" || v == "false" || v == "none")
+            return GSAnime4KMode::Off;
+        if (v == "characters" || v == "char" || v == "sprites" || v == "1")
+            return GSAnime4KMode::Characters;
+        if (v == "full" || v == "full-frame" || v == "fullframe" || v == "2")
+            return GSAnime4KMode::FullFrame;
+        return fallback;
+    }
+
+    const char *anime4KModeToString(GSAnime4KMode mode)
+    {
+        switch (mode)
+        {
+        case GSAnime4KMode::Characters:
+            return "characters";
+        case GSAnime4KMode::FullFrame:
+            return "full-frame";
+        case GSAnime4KMode::Off:
+        default:
+            return "off";
+        }
+    }
+
     GSFullscreenMode parseFullscreenMode(const std::string &raw, GSFullscreenMode fallback)
     {
         const std::string v = toLowerAscii(trimWhitespace(raw));
@@ -239,6 +265,8 @@ bool PS2HostConfig::loadFromFile(const std::filesystem::path &path)
                 internalScale = std::clamp<uint32_t>(static_cast<uint32_t>(std::max(1, std::atoi(val.c_str()))), 1u, 8u);
             else if (key == "filter")
                 filterMode = parseFilterMode(val, filterMode);
+            else if (key == "anime4k")
+                anime4kMode = parseAnime4KMode(val, anime4kMode);
             else if (key == "scanlines")
                 scanlineIntensity = std::clamp(static_cast<float>(std::atof(val.c_str())), 0.0f, 1.0f);
             else if (key == "vsync")
@@ -329,6 +357,7 @@ bool PS2HostConfig::saveToFile(const std::filesystem::path &path) const
     out << "crop_bias = " << fmtFloat(std::clamp(cropBiasY, 0.0f, 1.0f)) << "\n";
     out << "internal_scale = " << std::clamp<uint32_t>(internalScale, 1u, 8u) << "\n";
     out << "filter = " << filterModeToString(filterMode) << "\n";
+    out << "anime4k = " << anime4KModeToString(anime4kMode) << "\n";
     out << "scanlines = " << fmtFloat(std::clamp(scanlineIntensity, 0.0f, 1.0f)) << "\n";
     out << "vsync = " << (vsync ? "true" : "false") << "\n\n";
 
@@ -413,6 +442,10 @@ void PS2HostConfig::applyEnvironmentOverrides()
     if (const char *filterEnv = std::getenv("PS2X_FILTER"); filterEnv != nullptr && filterEnv[0] != '\0')
     {
         filterMode = parseFilterMode(filterEnv, filterMode);
+    }
+    if (const char *a4kEnv = std::getenv("PS2X_ANIME4K"); a4kEnv != nullptr && a4kEnv[0] != '\0')
+    {
+        anime4kMode = parseAnime4KMode(a4kEnv, anime4kMode);
     }
     if (const char *scanEnv = std::getenv("PS2X_SCANLINES"); scanEnv != nullptr && scanEnv[0] != '\0')
     {

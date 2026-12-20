@@ -12,7 +12,7 @@ Conventions:
 |---|---|---|
 | `CMakeLists.txt`, `ps2x*/CMakeLists.txt` | Define and use `PS2X_ROOT_DIR` instead of `CMAKE_SOURCE_DIR` | Support `add_subdirectory(third_party/PS2Recomp)` from the game project |
 | `ps2xRuntime/CMakeLists.txt` | `PS2X_RUNNER_SOURCE_DIR`, `PS2X_RUNNER_EXTRA_SOURCES`, `PS2X_RUNNER_MAIN` cache variables | Inject `generated/ee` and `src/kimikiss_overrides.cpp` |
-| `ps2xRuntime/CMakeLists.txt` | `PS2X_ENABLE_VULKAN`, `find_package(Vulkan)`, `glslangValidator` SPIR-V rules (`gs2d.*`, `gs_present.*`), `imgui_impl_glfw` + `imgui_impl_vulkan`, `PS2HostAudio`, `PS2HostConfig` | Vulkan GS backend, swapchain presenter, ImGui overlays, audio, config |
+| `ps2xRuntime/CMakeLists.txt` | `PS2X_ENABLE_VULKAN`, `find_package(Vulkan)`, `glslangValidator` SPIR-V rules (`gs2d.*`, `gs_present.*`, `anime4k_*.frag`), `imgui_impl_glfw` + `imgui_impl_vulkan`, `PS2HostAudio`, `PS2HostConfig` | Vulkan GS backend, swapchain presenter, optional Anime4K CNN, ImGui overlays, audio, config |
 | `ps2xRuntime/CMakeLists.txt` | Default `PS2X_ENABLE_AGRESSIVE_LOGS` to `OFF`; link `ps2EntryRunner` with `/STACK:67108864` on MSVC | Prevent 90+ MB per-call log floods in Release; give recompiled EE frames 64 MB stack reserve |
 | `ps2xIOP/CMakeLists.txt` | Build SPU2 core (`iop_spu2.cpp`, `iop_spu2_gauss.inc`) | Required for CRI ADX/AHX audio |
 
@@ -50,7 +50,7 @@ Conventions:
 
 | File(s) | Change | Reason |
 |---|---|---|
-| `ps2xRuntime/include/runtime/gs/gs_{types,backend,frontend,cpu_backend,vulkan_backend}.h`, `src/lib/gs/*.cpp`, `shaders/gs2d.{vert,frag}`, `shaders/gs_present.{vert,frag}` | Vulkan-only GPU GS rasterizer (`GSVulkanBackend`), per-FBP targets (`1x`–`8x` internal scale), offscreen target-as-texture sampling (`FBP=0x110`, `ALPHA=0x11` UNDER, `0x48`/`0x68`/`0x64`/`0x42`, PS2 `0x80=1.0` alpha, `0.46875 / S` pixel-center alignment, `ceil()` sprite snapping), per-draw CLUT-hashed dirty-rect texture cache + `1024x1024` transient sprite atlas, fast `UploadImage`/`DecodeTextureRect` paths, direct GLFW + `VkSwapchainKHR` presenter (`4:3 DAR`, `Integer`, `16:9 Crop`, `16:9 Stretch`, `Nearest`/`Bilinear`/`Sharp-Bilinear`/`Bicubic`, scanlines, 60 Hz pacing, opt-in readback) | Locked 60 FPS authentic rendering with zero normal-frame CPU readback and PC scaling/filter enhancements |
+| `ps2xRuntime/include/runtime/gs/gs_{types,backend,frontend,cpu_backend,vulkan_backend}.h`, `src/lib/gs/*.cpp`, `shaders/gs2d.{vert,frag}`, `shaders/gs_present.{vert,frag}`, `shaders/anime4k_{prep,cnn,d2s}.frag` | Vulkan-only GPU GS rasterizer (`GSVulkanBackend`), per-FBP targets (`1x`–`8x` internal scale), offscreen target-as-texture sampling (`FBP=0x110`, `ALPHA=0x11` UNDER, `0x48`/`0x68`/`0x64`/`0x42`, PS2 `0x80=1.0` alpha, `0.46875 / S` pixel-center alignment, `ceil()` sprite snapping), per-draw CLUT-hashed dirty-rect texture cache + `1024x1024` transient sprite atlas, fast `UploadImage`/`DecodeTextureRect` paths, direct GLFW + `VkSwapchainKHR` presenter (`4:3 DAR`, `Integer`, `16:9 Crop`, `16:9 Stretch`, `Nearest`/`Bilinear`/`Sharp-Bilinear`/`Bicubic`, scanlines, 60 Hz pacing, opt-in readback), and lazy-allocated optional Anime4K `Upscale_CNN_x2_M` (`Off`/`Characters`/`FullFrame`) | Locked 60 FPS authentic rendering with zero normal-frame CPU readback and PC scaling/filter/upscaler enhancements |
 | `ps2xRuntime/src/lib/Kernel/Stubs/GS.cpp` | Match ELF `0x152420` double-buffer layout (`fbp0=0`, `fbp1=70`, `zbuf=140`) and emit `GS_REG_FINISH` before `sceGsSwapDBuff` | Eliminates dialogue box flicker |
 
 ## Audio, Input, Config & Overlays
@@ -66,7 +66,7 @@ Conventions:
 
 - `ps2xIOP/include/ps2x/iop/iop_spu2.h`, `ps2xIOP/src/emulator/core/iop_spu2.{h,cpp}`, `iop_spu2_gauss.inc` (SPU2 core, GPL-3.0; see `THIRD_PARTY_NOTICES.md`)
 - `ps2xRuntime/include/runtime/gs/gs_vulkan_backend.h`, `ps2xRuntime/src/lib/gs/gs_vulkan_backend.cpp`
-- `ps2xRuntime/shaders/gs2d.{vert,frag}`, `ps2xRuntime/shaders/gs_present.{vert,frag}`
+- `ps2xRuntime/shaders/gs2d.{vert,frag}`, `ps2xRuntime/shaders/gs_present.{vert,frag}`, `ps2xRuntime/shaders/anime4k_{prep,cnn,d2s}.frag`
 - `ps2xRuntime/include/runtime/ps2_host_audio.h`, `ps2xRuntime/src/lib/ps2_host_audio.cpp`
 - `ps2xRuntime/include/runtime/ps2_host_config.h`, `ps2xRuntime/src/lib/ps2_host_config.cpp`
 - `UPSTREAM_COMMIT`

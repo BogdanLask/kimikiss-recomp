@@ -30,6 +30,7 @@ struct PS2HostConfig
     float cropBiasY = 0.85f;
     uint32_t internalScale = 1u;
     GSPresentFilterMode filterMode = GSPresentFilterMode::Bilinear;
+    GSAnime4KMode anime4kMode = GSAnime4KMode::Off;
     float scanlineIntensity = 0.0f;
     bool vsync = true;
 

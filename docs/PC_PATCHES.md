@@ -12,6 +12,7 @@
   - `16:9 Crop`: Uniform zoom-to-fill with configurable vertical crop bias (`PS2X_CROP_BIAS`, default `0.85`) to keep dialogue boxes and bottom prompts visible.
   - `16:9 Stretch`: Direct full-frame stretch to `16:9`.
 - **Scaling filters (`F9` / `PS2X_FILTER`) & scanlines:** `Nearest`, `Bilinear` (default), `Sharp-Bilinear`, and `Bicubic` (16-tap Mitchell-Netravali), plus optional CRT scanlines (`PS2X_SCANLINES=0.0..1.0`).
+- **Anime4K 2x CNN Upscaler (`PS2X_ANIME4K` / `F2 -> Display` / Launcher):** Opt-in Vulkan GLSL 450 port of `bloc97/Anime4K`'s `Anime4K_Upscale_CNN_x2_M` (MIT License) with three player choices: `Off` (authentic default), `Characters` (2x CNN on `FBP=0x110` character sprites only, keeping dialogue text and backgrounds untouched), or `Full Frame` (2x CNN across the whole `640x448` frame -> `1280x896`).
 - **Live window move/resize rendering:** Win32 `WM_ENTERSIZEMOVE`/`WM_TIMER` subclass hook keeps Vulkan frames presenting smoothly while dragging or resizing the window.
 
 ## 2. Controller Support, XInput Rumble & VN Mouse

@@ -343,6 +343,7 @@ function New-DefaultConfig {
         crop_bias          = 0.85
         internal_scale     = 1
         filter             = "bilinear"
+        anime4k            = "off"
         scanlines          = 0.00
         vsync              = $true
         volume             = 1.00
@@ -405,6 +406,7 @@ function Load-HostConfig([string]$path) {
             elseif ($k -eq "crop_bias" -and [double]::TryParse($v, [System.Globalization.NumberStyles]::Float, $Inv, [ref]$d)) { $cfg.crop_bias = [Math]::Max(0.0, [Math]::Min(1.0, $d)) }
             elseif ($k -eq "internal_scale" -and [int]::TryParse($v, [ref]$n)) { $cfg.internal_scale = [Math]::Max(1, [Math]::Min(8, $n)) }
             elseif ($k -eq "filter") { $cfg.filter = $v.ToLowerInvariant() }
+            elseif ($k -eq "anime4k") { $cfg.anime4k = $v.ToLowerInvariant() }
             elseif ($k -eq "scanlines" -and [double]::TryParse($v, [System.Globalization.NumberStyles]::Float, $Inv, [ref]$d)) { $cfg.scanlines = [Math]::Max(0.0, [Math]::Min(1.0, $d)) }
             elseif ($k -eq "vsync") { $cfg.vsync = Parse-IniBool $v $cfg.vsync }
         } elseif ($sec -eq "audio") {
@@ -452,6 +454,7 @@ function Save-HostConfig([string]$path, $cfg) {
         "crop_bias = $(& $f $cfg.crop_bias)"
         "internal_scale = $($cfg.internal_scale)"
         "filter = $($cfg.filter)"
+        "anime4k = $($cfg.anime4k)"
         "scanlines = $(& $f $cfg.scanlines)"
         "vsync = $(& $b $cfg.vsync)"
         ""
@@ -824,6 +827,13 @@ function Detect-Prerequisites {
 
                 <TextBlock x:Name="LblScanlines" Grid.Row="3" Grid.Column="2" Text="Scanlines (0%):" VerticalAlignment="Center" Margin="0,4"/>
                 <Slider x:Name="SldScanlines" Grid.Row="3" Grid.Column="3" Minimum="0" Maximum="1" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" Margin="4,4,0,4"/>
+
+                <TextBlock Grid.Row="4" Grid.Column="0" Text="Anime4K CNN (2x):" VerticalAlignment="Center" Margin="0,4"/>
+                <ComboBox x:Name="CmbAnime4K" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3" Margin="4,4,0,4">
+                  <ComboBoxItem Content="Off (Authentic PS2)" Tag="off"/>
+                  <ComboBoxItem Content="Characters Only (2x CNN on Sprites, Text Untouched)" Tag="characters"/>
+                  <ComboBoxItem Content="Full Frame (2x CNN on Whole 640x448 Frame)" Tag="full-frame"/>
+                </ComboBox>
               </Grid>
             </GroupBox>
 
@@ -1017,6 +1027,7 @@ function Sync-ConfigToUi($cfg) {
     Select-ComboByTag $controls.CmbAspect $cfg.aspect
     Select-ComboByTag $controls.CmbScale ([string]$cfg.internal_scale)
     Select-ComboByTag $controls.CmbFilter $cfg.filter
+    Select-ComboByTag $controls.CmbAnime4K $cfg.anime4k
     $controls.ChkVsync.IsChecked = $cfg.vsync
     $controls.SldCropBias.Value = $cfg.crop_bias
     $controls.SldScanlines.Value = $cfg.scanlines
@@ -1052,6 +1063,7 @@ function Read-ConfigFromUi {
     $cfg.aspect = Get-ComboTag $controls.CmbAspect "4:3"
     $cfg.internal_scale = [int](Get-ComboTag $controls.CmbScale "1")
     $cfg.filter = Get-ComboTag $controls.CmbFilter "bilinear"
+    $cfg.anime4k = Get-ComboTag $controls.CmbAnime4K "off"
     $cfg.vsync = [bool]$controls.ChkVsync.IsChecked
     $cfg.crop_bias = [double]$controls.SldCropBias.Value
     $cfg.scanlines = [double]$controls.SldScanlines.Value

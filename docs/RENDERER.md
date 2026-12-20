@@ -4,7 +4,7 @@ The GS front end (`GS`, `GSPrimitiveBatch`, GIF arbiter) decodes GIF packets, bu
 
 - **VRAM & texture helper:** `GSCpuBackend` (`gs_cpu_backend.{h,cpp}`) owns the emulated 4 MiB VRAM, CLUT state, GIF transfers, and PS2 PSM/CLUT decoding (`DecodeTexture` / `DecodeTextureRect`). It also serves as the opt-in `PS2X_GS=cpu` software fallback.
 - **GPU rasterizer & presenter:** `GSVulkanBackend` (`gs_vulkan_backend.{h,cpp}`) rasterizes batches into per-FBP Vulkan color targets and presents directly through GLFW (`GLFW_NO_API`) + `VkSwapchainKHR`.
-- **Shaders:** `ps2xRuntime/shaders/gs2d.{vert,frag}` (2D GS primitives) and `gs_present.{vert,frag}` (swapchain presentation).
+- **Shaders:** `ps2xRuntime/shaders/gs2d.{vert,frag}` (2D GS primitives), `gs_present.{vert,frag}` (swapchain presentation), and `anime4k_{prep,cnn,d2s}.frag` (optional 2x Anime4K CNN upscaler).
 
 ## Data Flow
 
@@ -118,6 +118,9 @@ When `TEX0.TBP0` matches an active GPU render target with rendered content (`fin
 - **Display decoding:** Reads `PMODE`, `DISPFB1/2.DBX/DBY`, and `DISPLAY1/2` dimensions. Half-height `640x224` (`SMODE2=3`) frames present cleanly at 4:3 DAR (`640x448` logical aspect).
 - **Aspect ratio modes (`F10` / `PS2X_ASPECT`):** `4:3 DAR` (default), `Integer`, `16:9 Crop` (uniform zoom-to-fill with `PS2X_CROP_BIAS`, default `0.85` to protect bottom dialogue boxes), and `16:9 Stretch`.
 - **Scaling filters (`F9` / `PS2X_FILTER`) & scanlines:** `Nearest`, `Bilinear` (default), `Sharp-Bilinear` (`fwidth` anti-aliased transition band), `Bicubic` (16-tap Mitchell-Netravali `B=C=1/3`), plus optional CRT scanlines (`PS2X_SCANLINES=0.0..1.0`).
+- **Optional Anime4K 2x CNN (`PS2X_ANIME4K=off|characters|full-frame`):** Lazily allocates a shared `1024x1024` `RGBA16F` scratch pyramid and runs a Vulkan GLSL 450 port of `bloc97/Anime4K`'s `Anime4K_Upscale_CNN_x2_M` (8 specialized pipelines + depth-to-space):
+  - `Characters`: Resamples `FBP=0x110` onto its exact `1x` logical grid with 5x5 alpha-edge RGB bleeding (preventing dark fringes), upscales 2x into `m_anime4kCharOut` (`2048x2048` RGBA8, re-run only when `FBP=0x110` changes), and binds it when Stage 2 blits `tbp0=0x2200` onto the display buffer without affecting text or backgrounds.
+  - `Full Frame`: Resamples the active display region onto `640x448` and upscales 2x into `m_anime4kFullOut` (`1280x896` RGBA8) before `gs_present.frag` applies aspect ratio, scaling filter, scanlines, and overlays.
 - **Frame pacing & live resize:** A 60 Hz host pacer (`PS2X_MAX_FPS`, default `60`, `0` uncapped) prevents non-blocking windowed FIFO drivers from spinning. On Windows, a `WM_ENTERSIZEMOVE`/`WM_TIMER` hook keeps swapchain frames presenting smoothly while dragging or resizing the window.
 
 ## Known Limits
@@ -135,5 +138,6 @@ When `TEX0.TBP0` matches an active GPU render target with rendered content (`fin
 | `third_party/PS2Recomp/ps2xRuntime/src/lib/gs/gs_vulkan_backend.{h,cpp}` | Vulkan device, per-FBP targets, pipelines, texture cache/atlas, swapchain presenter |
 | `third_party/PS2Recomp/ps2xRuntime/shaders/gs2d.{vert,frag}` | GS 2D primitive shaders |
 | `third_party/PS2Recomp/ps2xRuntime/shaders/gs_present.{vert,frag}` | Swapchain fullscreen-triangle presentation shaders |
+| `third_party/PS2Recomp/ps2xRuntime/shaders/anime4k_{prep,cnn,d2s}.frag` | Optional Anime4K `Upscale_CNN_x2_M` (MIT, `bloc97/Anime4K`) Vulkan shaders |
 | `third_party/PS2Recomp/ps2xRuntime/src/lib/ps2_debug_panel.cpp` | `F1` debugger & `F2` PC Settings ImGui Vulkan overlays |
 | `third_party/PS2Recomp/ps2xRuntime/CMakeLists.txt` | `Vulkan` package lookup, `glslangValidator` SPIR-V rules, ImGui GLFW/Vulkan backends |

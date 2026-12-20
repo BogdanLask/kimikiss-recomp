@@ -330,11 +330,20 @@ enum class GSFullscreenMode : uint8_t
     Exclusive = 1,  // Exclusive monitor video-mode fullscreen
 };
 
+// [kimikiss-recomp] Optional Anime4K v3.2/v4 Upscale-CNN-x2 (M) upscaler mode.
+enum class GSAnime4KMode : uint8_t
+{
+    Off = 0,        // Authentic PS2 baseline (default)
+    Characters = 1, // Upscale offscreen character compositor (FBP=0x110) 2x via CNN
+    FullFrame = 2,  // Upscale full 640x448 frame 2x (1280x896) via CNN before presentation
+};
+
 struct GSPresentOptions
 {
     GSPresentScaleMode scaleMode = GSPresentScaleMode::Aspect4x3;
     GSPresentFilterMode filterMode = GSPresentFilterMode::Bilinear;
-    uint32_t internalScale = 1u;    // 1..4 (scales Vulkan per-FBP targets 1024..4096)
+    GSAnime4KMode anime4kMode = GSAnime4KMode::Off;
+    uint32_t internalScale = 1u;    // 1..8 (scales Vulkan per-FBP targets 1024..8192)
     float cropBiasY = 0.85f;        // 0.0 = keep top, 0.5 = center, 1.0 = keep bottom
     float scanlineIntensity = 0.0f; // 0.0 = off, 0.0..1.0 subtle CRT scanlines
     bool linearFilter = true;       // Legacy mirror of (filterMode != Nearest)

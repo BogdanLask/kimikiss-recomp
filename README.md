@@ -15,7 +15,7 @@ This repository contains **no copyrighted game data**. It ships no ISO, no `SLPS
 ## Features
 
 - **Direct Vulkan GS Renderer & Presenter:** Native GLFW + `VkSwapchainKHR` presentation at locked 60 FPS with `1x`–`8x` internal resolution scaling (up to `8192x8192`), seam-free offscreen character sprite compositing, and live window drag/resize rendering.
-- **Display & Aspect Ratio Modes:** Windowed (`960x720` up to `4K`), Borderless & Exclusive fullscreen (`F11` / `Alt+Enter`), `4:3 DAR`, `Integer`, `16:9 Crop` (with vertical bias), and `16:9 Stretch` (`F10`), plus `Nearest`, `Bilinear`, `Sharp-Bilinear`, and `Bicubic` scaling filters (`F9`) and optional scanlines.
+- **Display & Aspect Ratio Modes:** Windowed (`960x720` up to `4K`), Borderless & Exclusive fullscreen (`F11` / `Alt+Enter`), `4:3 DAR`, `Integer`, `16:9 Crop` (with vertical bias), and `16:9 Stretch` (`F10`), plus `Nearest`, `Bilinear`, `Sharp-Bilinear`, and `Bicubic` scaling filters (`F9`), an optional **Anime4K 2x CNN** upscaler (`Off` / `Characters` / `Full Frame`), and optional scanlines.
 - **Full Audio & Voice Acting:** 48 kHz SPU2/CRI ADX/AHX output with master volume, mute, and mute-when-unfocused.
 - **Modern PC Input & Vibration:** Keyboard, Xbox/PlayStation controllers (auto-detected, focus-guarded, optional A/B swap, optional Left Stick → D-Pad menu navigation, configurable deadzone/triggers, Windows XInput rumble), and optional VN mouse controls.
 - **Persistent Settings & In-Game UI:** `kimikiss.ini` persistence synced between the Windows Launcher and the in-game **`F2` / `Alt+O`** PC Settings overlay (separate from the **`F1`** developer debugger).
@@ -104,7 +104,7 @@ $env:PS2X_ISO = "C:\path\to\KimiKiss.iso"   # or KimiKiss_EN.iso
 Useful environment variables (all override `kimikiss.ini` when set):
 - `PS2X_ISO=<path>`, `PS2X_SAVE_DIR=<dir>`, `PS2X_MOD_DIR=<dir>`, `PS2X_CONFIG=<path>`
 - `PS2X_EN_COMPAT=auto|on|off`, `PS2X_MOD_SAVES=1`
-- `PS2X_RES=1920x1080`, `PS2X_FULLSCREEN=borderless|exclusive`, `PS2X_GS_SCALE=1..8`, `PS2X_ASPECT=4:3|integer|16:9-crop|16:9-stretch`, `PS2X_FILTER=nearest|bilinear|sharp-bilinear|bicubic`
+- `PS2X_RES=1920x1080`, `PS2X_FULLSCREEN=borderless|exclusive`, `PS2X_GS_SCALE=1..8`, `PS2X_ASPECT=4:3|integer|16:9-crop|16:9-stretch`, `PS2X_FILTER=nearest|bilinear|sharp-bilinear|bicubic`, `PS2X_ANIME4K=off|characters|full-frame`
 - `PS2X_GS=cpu` (CPU rasterizer fallback for debugging), `PS2X_GS_TEST=1` (Vulkan self-test)
 
 ---
@@ -143,5 +143,6 @@ This repository is distributed under the **GNU General Public License v3.0** (se
 - [**gothamor/gta-vcs-recomp**](https://github.com/gothamor/gta-vcs-recomp) — SPU2 audio core and IOP scheduler improvements (**GPL-3.0**).
 - [**BrokenMesh/KimiKiss_AI_Translation**](https://github.com/BrokenMesh/KimiKiss_AI_Translation) — Unofficial English translation patch & technical documentation (**MIT License**). All translation work belongs to the KimiKiss English translation project contributors; no patch binaries or translated text are bundled here.
 - [**xdelta3**](https://github.com/jmacd/xdelta-gpl) — Downloaded on demand by the launcher only if the user invokes the optional English patch helper (**Apache-2.0**).
+- [**Anime4K**](https://github.com/bloc97/Anime4K) — Optional Vulkan GLSL port of `Anime4K_Upscale_CNN_x2_M` for 2x character/full-frame anime upscaling (**MIT License**, Copyright © 2019–2021 bloc97).
 - [**psx-spx**](https://psx-spx.consoledev.net/) & **PCSX2** documentation — Hardware behavior references.
 - *KimiKiss* / *KimiKiss: EbiKore+* and all original game assets are © Enterbrain / Kadokawa. This is an unofficial fan preservation project with no affiliation to the rights holders.

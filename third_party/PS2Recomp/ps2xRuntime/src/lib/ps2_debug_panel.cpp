@@ -1719,6 +1719,27 @@ namespace
                     opts.filterMode = GSPresentFilterMode::Bicubic;
                     changed = true;
                 }
+
+                ImGui::TextUnformatted("Anime4K CNN (2x):");
+                int a4kIdx = static_cast<int>(opts.anime4kMode);
+                ImGui::SameLine();
+                if (ImGui::RadioButton("Off##A4K", &a4kIdx, static_cast<int>(GSAnime4KMode::Off)))
+                {
+                    opts.anime4kMode = GSAnime4KMode::Off;
+                    changed = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::RadioButton("Characters##A4K", &a4kIdx, static_cast<int>(GSAnime4KMode::Characters)))
+                {
+                    opts.anime4kMode = GSAnime4KMode::Characters;
+                    changed = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::RadioButton("Full Frame##A4K", &a4kIdx, static_cast<int>(GSAnime4KMode::FullFrame)))
+                {
+                    opts.anime4kMode = GSAnime4KMode::FullFrame;
+                    changed = true;
+                }
             }
 
             if (directVk)
@@ -2584,6 +2605,27 @@ namespace
                         opts.filterMode = GSPresentFilterMode::Bicubic;
                         changed = true;
                     }
+
+                    ImGui::SeparatorText("Anime4K CNN Upscaler (2x, MIT bloc97/Anime4K)");
+                    int a4kIdx = static_cast<int>(opts.anime4kMode);
+                    if (ImGui::RadioButton("Off (Authentic)##A4KSet", &a4kIdx, static_cast<int>(GSAnime4KMode::Off)))
+                    {
+                        opts.anime4kMode = GSAnime4KMode::Off;
+                        changed = true;
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::RadioButton("Characters (Sprites)##A4KSet", &a4kIdx, static_cast<int>(GSAnime4KMode::Characters)))
+                    {
+                        opts.anime4kMode = GSAnime4KMode::Characters;
+                        changed = true;
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::RadioButton("Full Frame##A4KSet", &a4kIdx, static_cast<int>(GSAnime4KMode::FullFrame)))
+                    {
+                        opts.anime4kMode = GSAnime4KMode::FullFrame;
+                        changed = true;
+                    }
+                    ImGui::TextDisabled("Characters upscales character sprites cleanly without affecting text or backgrounds.");
 
                     float scanPct = opts.scanlineIntensity * 100.0f;
                     ImGui::SetNextItemWidth(220.0f);

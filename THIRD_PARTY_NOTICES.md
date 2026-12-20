@@ -58,3 +58,12 @@ The Windows launcher's optional "Apply English Patch" action downloads the
 official Windows release of [`xdelta3`](https://github.com/jmacd/xdelta-gpl)
 v3.1.0 (Apache License 2.0) on demand into a local untracked folder (`out/`)
 when requested by the user. `xdelta3` is not bundled in this repository.
+
+## Anime4K (optional Vulkan CNN upscaler)
+
+The optional `Anime4K` 2x CNN upscaling shaders
+(`third_party/PS2Recomp/ps2xRuntime/shaders/anime4k_cnn.frag` and
+`anime4k_d2s.frag`) port the `Anime4K_Upscale_CNN_x2_M` network from
+[`bloc97/Anime4K`](https://github.com/bloc97/Anime4K) (MIT License, Copyright
+(c) 2019–2021 bloc97) to Vulkan GLSL 450. All original MIT license terms and
+notices are preserved.

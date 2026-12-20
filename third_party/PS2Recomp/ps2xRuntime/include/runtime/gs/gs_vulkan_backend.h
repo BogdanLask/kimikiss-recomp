@@ -115,6 +115,19 @@ private:
         VkDescriptorSet presentDescriptor = VK_NULL_HANDLE;     // [kimikiss-recomp]
         VkDescriptorSet drawTextureDescriptor = VK_NULL_HANDLE; // [kimikiss-recomp] GPU render-target-as-texture feedback
         bool hasGpuContent = false;                             // [kimikiss-recomp]
+        bool anime4kDirty = true;                               // [kimikiss-recomp]
+        uint32_t contentMaxX = 0u;                              // [kimikiss-recomp] logical 1x content bounds
+        uint32_t contentMaxY = 0u;                              // [kimikiss-recomp]
+    };
+
+    struct Anime4KSurface
+    {
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        uint32_t width = 0u;
+        uint32_t height = 0u;
     };
 
     struct PresentPushConstants
@@ -215,6 +228,20 @@ private:
     bool createPresentRenderPassAndPipelineLocked();
     void destroySwapchainLocked();
     void destroyPresentResourcesLocked();
+    bool ensureAnime4KResourcesLocked();
+    void destroyAnime4KResourcesLocked();
+    bool createAnime4KSurfaceLocked(Anime4KSurface &surf, uint32_t width, uint32_t height,
+                                    VkFormat format, VkRenderPass renderPass);
+    void destroyAnime4KSurfaceLocked(Anime4KSurface &surf);
+    void recordAnime4KPassLocked(VkCommandBuffer cmd,
+                                 const GpuTarget &sourceTarget,
+                                 bool isCharMode,
+                                 float srcOriginX,
+                                 float srcOriginY,
+                                 float srcWidth,
+                                 float srcHeight,
+                                 uint32_t activeW,
+                                 uint32_t activeH);
     bool recreateSwapchainLocked();
     [[nodiscard]] uint32_t targetPixelWidth() const noexcept { return kTargetWidth * m_internalScale; }
     [[nodiscard]] uint32_t targetPixelHeight() const noexcept { return kTargetHeight * m_internalScale; }
@@ -341,6 +368,7 @@ private:
         float blendConstant = 1.0f;
         uint32_t sampledTargetFbp = 0u;
         bool hasSampledTarget = false;
+        bool useAnime4KChar = false;
     };
 
     std::vector<PendingCommand> m_pending;
@@ -405,4 +433,32 @@ private:
     bool m_swapchainSupportsTransferSrc = false;
     VkImage m_readbackBlitImage = VK_NULL_HANDLE;
     VkDeviceMemory m_readbackBlitMemory = VK_NULL_HANDLE;
+
+    // [kimikiss-recomp] Lazy-allocated Anime4K v3.2/v4 Upscale-CNN-x2 (M) resources.
+    static constexpr uint32_t kAnime4KScratchWidth = kTargetWidth;
+    static constexpr uint32_t kAnime4KScratchHeight = kTargetHeight;
+    static constexpr uint32_t kAnime4KFullOutWidth = kDisplayWidth * 2u;   // 1280
+    static constexpr uint32_t kAnime4KFullOutHeight = kDisplayHeight * 2u; // 896
+    bool m_anime4kInitialized = false;
+    bool m_anime4kReady = false;
+    VkRenderPass m_anime4kRenderPassF16 = VK_NULL_HANDLE;
+    VkRenderPass m_anime4kRenderPassU8 = VK_NULL_HANDLE;
+    VkDescriptorPool m_anime4kDescriptorPool = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_anime4kCnnLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_anime4kD2sLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_anime4kPrepPipelineLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_anime4kCnnPipelineLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_anime4kD2sPipelineLayout = VK_NULL_HANDLE;
+    VkPipeline m_anime4kPrepPipeline = VK_NULL_HANDLE;
+    std::array<VkPipeline, 8> m_anime4kCnnPipelines{};
+    VkPipeline m_anime4kD2sPipeline = VK_NULL_HANDLE;
+    std::array<Anime4KSurface, 9> m_anime4kScratch{}; // [0]=prep, [1..7]=conv0..6, [8]=convLast
+    Anime4KSurface m_anime4kCharOut{};                // 2048x2048 RGBA8 for FBP=0x110 characters
+    Anime4KSurface m_anime4kFullOut{};                // 1280x896 RGBA8 for FullFrame presentation
+    std::array<VkDescriptorSet, 8> m_anime4kCnnSets{};
+    VkDescriptorSet m_anime4kD2sSet = VK_NULL_HANDLE;
+    VkDescriptorSet m_anime4kCharDrawDescriptor = VK_NULL_HANDLE;
+    VkDescriptorSet m_anime4kFullPresentDescriptor = VK_NULL_HANDLE;
+    uint32_t m_anime4kCharFbp = UINT32_MAX;
+    bool m_anime4kCharValid = false;
 };

@@ -18,6 +18,9 @@
 #include "gs2d_vert_spv.h"
 #include "gs_present_frag_spv.h"
 #include "gs_present_vert_spv.h"
+#include "anime4k_prep_frag_spv.h"
+#include "anime4k_cnn_frag_spv.h"
+#include "anime4k_d2s_frag_spv.h"
 
 namespace
 {
@@ -615,6 +618,16 @@ void GSVulkanBackend::SetPresentOptions(const GSPresentOptions &options)
         m_swapchainNeedsRecreate = true;
     if (sanitized.internalScale != m_internalScale)
         m_targetsNeedRecreate = true;
+    if (sanitized.anime4kMode != m_presentOptions.anime4kMode)
+    {
+        m_anime4kCharValid = false;
+        m_anime4kCharFbp = UINT32_MAX;
+        for (auto &[fbp, target] : m_targets)
+        {
+            (void)fbp;
+            target.anime4kDirty = true;
+        }
+    }
     m_presentOptions = sanitized;
 }
 
@@ -710,6 +723,17 @@ void GSVulkanBackend::Initialize(uint8_t *vram, uint32_t vramSize)
     if (const char *scanEnv = std::getenv("PS2X_SCANLINES"); scanEnv != nullptr && scanEnv[0] != '\0')
     {
         m_presentOptions.scanlineIntensity = std::clamp(static_cast<float>(std::atof(scanEnv)), 0.0f, 1.0f);
+    }
+    if (const char *a4kEnv = std::getenv("PS2X_ANIME4K"); a4kEnv != nullptr && a4kEnv[0] != '\0')
+    {
+        if (std::strcmp(a4kEnv, "characters") == 0 || std::strcmp(a4kEnv, "char") == 0 ||
+            std::strcmp(a4kEnv, "sprites") == 0 || std::strcmp(a4kEnv, "1") == 0)
+            m_presentOptions.anime4kMode = GSAnime4KMode::Characters;
+        else if (std::strcmp(a4kEnv, "full") == 0 || std::strcmp(a4kEnv, "full-frame") == 0 ||
+                 std::strcmp(a4kEnv, "fullframe") == 0 || std::strcmp(a4kEnv, "2") == 0)
+            m_presentOptions.anime4kMode = GSAnime4KMode::FullFrame;
+        else
+            m_presentOptions.anime4kMode = GSAnime4KMode::Off;
     }
     if (const char *vsyncEnv = std::getenv("PS2X_VSYNC");
         vsyncEnv != nullptr && std::strcmp(vsyncEnv, "0") == 0)
@@ -1281,6 +1305,53 @@ bool GSVulkanBackend::PresentSwapchain(const GSPresentationRequest &request,
                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                              0u, 0u, nullptr, 0u, nullptr, 1u, &toSample);
 
+        const uint32_t clampedWidth = std::clamp<uint32_t>(width, 1u, kDisplayWidth);
+        const uint32_t clampedHeight = std::clamp<uint32_t>(height, 1u, kDisplayHeight);
+        const uint32_t clampedOriginX = std::min<uint32_t>(origin.x, kTargetWidth - clampedWidth);
+        const uint32_t clampedOriginY = std::min<uint32_t>(origin.y, kTargetHeight - clampedHeight);
+
+        const float scaleF = static_cast<float>(m_internalScale);
+        float dispOriginX = static_cast<float>(clampedOriginX) * scaleF;
+        float dispOriginY = static_cast<float>(clampedOriginY) * scaleF;
+        float dispW = static_cast<float>(clampedWidth) * scaleF;
+        float dispH = static_cast<float>(clampedHeight) * scaleF;
+        float invPresentW = 1.0f / static_cast<float>(targetPixelWidth());
+        float invPresentH = 1.0f / static_cast<float>(targetPixelHeight());
+        VkDescriptorSet presentDescriptor = displayTarget->presentDescriptor;
+        int32_t presentFieldMode = (fieldMode && !lineDouble) ? (oddField ? 2 : 1) : 0;
+
+        // [kimikiss-recomp] Optional Anime4K v3.2/v4 Upscale-CNN-x2 (M) Full-Frame pass:
+        // resamples the active display region onto its true 1x logical grid (640x448)
+        // and runs the 2x CNN into m_anime4kFullOut (1280x896) before swapchain presentation.
+        if (m_presentOptions.anime4kMode == GSAnime4KMode::FullFrame &&
+            ensureAnime4KResourcesLocked())
+        {
+            const uint32_t activeW = clampedWidth;
+            const uint32_t activeH = std::clamp<uint32_t>(presentHeight, 1u, kDisplayHeight);
+            recordAnime4KPassLocked(cmd, *displayTarget, /*isCharMode=*/false,
+                                    dispOriginX, dispOriginY, dispW, dispH,
+                                    activeW, activeH);
+            const VkImageMemoryBarrier fullToSample = imageBarrier(
+                m_anime4kFullOut.image,
+                VK_IMAGE_LAYOUT_GENERAL,
+                VK_IMAGE_LAYOUT_GENERAL,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(cmd,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 0u, 0u, nullptr, 0u, nullptr, 1u, &fullToSample);
+
+            presentDescriptor = m_anime4kFullPresentDescriptor;
+            dispOriginX = 0.0f;
+            dispOriginY = 0.0f;
+            dispW = static_cast<float>(activeW * 2u);
+            dispH = static_cast<float>(activeH * 2u);
+            invPresentW = 1.0f / static_cast<float>(m_anime4kFullOut.width);
+            invPresentH = 1.0f / static_cast<float>(m_anime4kFullOut.height);
+            presentFieldMode = 0;
+        }
+
         VkClearValue clearColor{};
         clearColor.color = {{0.0f, 0.0f, 0.0f, 1.0f}};
         VkRenderPassBeginInfo rpBegin{};
@@ -1356,17 +1427,6 @@ bool GSVulkanBackend::PresentSwapchain(const GSPresentationRequest &request,
             std::min<uint32_t>(sw - static_cast<uint32_t>(scissor.offset.x), static_cast<uint32_t>(viewport.width)),
             std::min<uint32_t>(sh - static_cast<uint32_t>(scissor.offset.y), static_cast<uint32_t>(viewport.height))};
 
-        const uint32_t clampedWidth = std::clamp<uint32_t>(width, 1u, kDisplayWidth);
-        const uint32_t clampedHeight = std::clamp<uint32_t>(height, 1u, kDisplayHeight);
-        const uint32_t clampedOriginX = std::min<uint32_t>(origin.x, kTargetWidth - clampedWidth);
-        const uint32_t clampedOriginY = std::min<uint32_t>(origin.y, kTargetHeight - clampedHeight);
-
-        const float scaleF = static_cast<float>(m_internalScale);
-        const float dispOriginX = static_cast<float>(clampedOriginX) * scaleF;
-        const float dispOriginY = static_cast<float>(clampedOriginY) * scaleF;
-        const float dispW = static_cast<float>(clampedWidth) * scaleF;
-        const float dispH = static_cast<float>(clampedHeight) * scaleF;
-
         float cropOriginX = dispOriginX;
         float cropOriginY = dispOriginY;
         float cropW = dispW;
@@ -1391,11 +1451,11 @@ bool GSVulkanBackend::PresentSwapchain(const GSPresentationRequest &request,
         pc.cropOriginY = cropOriginY;
         pc.cropWidth = cropW;
         pc.cropHeight = cropH;
-        pc.invTargetW = 1.0f / static_cast<float>(targetPixelWidth());
-        pc.invTargetH = 1.0f / static_cast<float>(targetPixelHeight());
+        pc.invTargetW = invPresentW;
+        pc.invTargetH = invPresentH;
         pc.scanlineIntensity = m_presentOptions.scanlineIntensity;
         pc.scanlineCount = scanlineCount;
-        pc.fieldMode = (fieldMode && !lineDouble) ? (oddField ? 2 : 1) : 0;
+        pc.fieldMode = presentFieldMode;
         pc.filterMode = static_cast<int32_t>(activeFilter);
         pc.internalScale = static_cast<int32_t>(m_internalScale);
 
@@ -1403,7 +1463,7 @@ bool GSVulkanBackend::PresentSwapchain(const GSPresentationRequest &request,
         vkCmdSetViewport(cmd, 0u, 1u, &viewport);
         vkCmdSetScissor(cmd, 0u, 1u, &scissor);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_presentPipelineLayout,
-                                0u, 1u, &displayTarget->presentDescriptor, 0u, nullptr);
+                                0u, 1u, &presentDescriptor, 0u, nullptr);
         vkCmdPushConstants(cmd, m_presentPipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
                            0u, sizeof(pc), &pc);
         vkCmdDraw(cmd, 3u, 1u, 0u, 0u);
@@ -2621,6 +2681,7 @@ void GSVulkanBackend::destroyPresentResourcesLocked()
     if (m_device == VK_NULL_HANDLE)
         return;
 
+    destroyAnime4KResourcesLocked();
     destroySwapchainLocked();
 
     for (auto &[fbp, target] : m_targets)
@@ -2680,6 +2741,721 @@ void GSVulkanBackend::destroyPresentResourcesLocked()
     }
     m_swapchainFormat = VK_FORMAT_UNDEFINED;
     m_swapchainReady = false;
+}
+
+bool GSVulkanBackend::createAnime4KSurfaceLocked(Anime4KSurface &surf, uint32_t width, uint32_t height,
+                                                 VkFormat format, VkRenderPass renderPass)
+{
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.format = format;
+    imageInfo.extent = {width, height, 1u};
+    imageInfo.mipLevels = 1u;
+    imageInfo.arrayLayers = 1u;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (vkCreateImage(m_device, &imageInfo, nullptr, &surf.image) != VK_SUCCESS)
+        return false;
+
+    VkMemoryRequirements req{};
+    vkGetImageMemoryRequirements(m_device, surf.image, &req);
+    const uint32_t memType = findMemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (memType == UINT32_MAX)
+        return false;
+
+    VkMemoryAllocateInfo allocInfo{};
+    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocInfo.allocationSize = req.size;
+    allocInfo.memoryTypeIndex = memType;
+    if (vkAllocateMemory(m_device, &allocInfo, nullptr, &surf.memory) != VK_SUCCESS)
+        return false;
+    if (vkBindImageMemory(m_device, surf.image, surf.memory, 0u) != VK_SUCCESS)
+        return false;
+
+    VkImageViewCreateInfo viewInfo{};
+    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    viewInfo.image = surf.image;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = format;
+    viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+    if (vkCreateImageView(m_device, &viewInfo, nullptr, &surf.view) != VK_SUCCESS)
+        return false;
+
+    VkFramebufferCreateInfo fbInfo{};
+    fbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+    fbInfo.renderPass = renderPass;
+    fbInfo.attachmentCount = 1u;
+    fbInfo.pAttachments = &surf.view;
+    fbInfo.width = width;
+    fbInfo.height = height;
+    fbInfo.layers = 1u;
+    if (vkCreateFramebuffer(m_device, &fbInfo, nullptr, &surf.framebuffer) != VK_SUCCESS)
+        return false;
+
+    surf.width = width;
+    surf.height = height;
+    return true;
+}
+
+void GSVulkanBackend::destroyAnime4KSurfaceLocked(Anime4KSurface &surf)
+{
+    if (m_device == VK_NULL_HANDLE)
+        return;
+    if (surf.framebuffer != VK_NULL_HANDLE)
+        vkDestroyFramebuffer(m_device, surf.framebuffer, nullptr);
+    if (surf.view != VK_NULL_HANDLE)
+        vkDestroyImageView(m_device, surf.view, nullptr);
+    if (surf.image != VK_NULL_HANDLE)
+        vkDestroyImage(m_device, surf.image, nullptr);
+    if (surf.memory != VK_NULL_HANDLE)
+        vkFreeMemory(m_device, surf.memory, nullptr);
+    surf = {};
+}
+
+void GSVulkanBackend::destroyAnime4KResourcesLocked()
+{
+    if (m_device == VK_NULL_HANDLE)
+        return;
+
+    for (Anime4KSurface &surf : m_anime4kScratch)
+        destroyAnime4KSurfaceLocked(surf);
+    destroyAnime4KSurfaceLocked(m_anime4kCharOut);
+    destroyAnime4KSurfaceLocked(m_anime4kFullOut);
+
+    if (m_anime4kPrepPipeline != VK_NULL_HANDLE)
+    {
+        vkDestroyPipeline(m_device, m_anime4kPrepPipeline, nullptr);
+        m_anime4kPrepPipeline = VK_NULL_HANDLE;
+    }
+    for (VkPipeline &p : m_anime4kCnnPipelines)
+    {
+        if (p != VK_NULL_HANDLE)
+        {
+            vkDestroyPipeline(m_device, p, nullptr);
+            p = VK_NULL_HANDLE;
+        }
+    }
+    if (m_anime4kD2sPipeline != VK_NULL_HANDLE)
+    {
+        vkDestroyPipeline(m_device, m_anime4kD2sPipeline, nullptr);
+        m_anime4kD2sPipeline = VK_NULL_HANDLE;
+    }
+    if (m_anime4kPrepPipelineLayout != VK_NULL_HANDLE)
+    {
+        vkDestroyPipelineLayout(m_device, m_anime4kPrepPipelineLayout, nullptr);
+        m_anime4kPrepPipelineLayout = VK_NULL_HANDLE;
+    }
+    if (m_anime4kCnnPipelineLayout != VK_NULL_HANDLE)
+    {
+        vkDestroyPipelineLayout(m_device, m_anime4kCnnPipelineLayout, nullptr);
+        m_anime4kCnnPipelineLayout = VK_NULL_HANDLE;
+    }
+    if (m_anime4kD2sPipelineLayout != VK_NULL_HANDLE)
+    {
+        vkDestroyPipelineLayout(m_device, m_anime4kD2sPipelineLayout, nullptr);
+        m_anime4kD2sPipelineLayout = VK_NULL_HANDLE;
+    }
+    if (m_anime4kCnnLayout != VK_NULL_HANDLE)
+    {
+        vkDestroyDescriptorSetLayout(m_device, m_anime4kCnnLayout, nullptr);
+        m_anime4kCnnLayout = VK_NULL_HANDLE;
+    }
+    if (m_anime4kD2sLayout != VK_NULL_HANDLE)
+    {
+        vkDestroyDescriptorSetLayout(m_device, m_anime4kD2sLayout, nullptr);
+        m_anime4kD2sLayout = VK_NULL_HANDLE;
+    }
+    if (m_anime4kDescriptorPool != VK_NULL_HANDLE)
+    {
+        vkDestroyDescriptorPool(m_device, m_anime4kDescriptorPool, nullptr);
+        m_anime4kDescriptorPool = VK_NULL_HANDLE;
+    }
+    if (m_anime4kRenderPassF16 != VK_NULL_HANDLE)
+    {
+        vkDestroyRenderPass(m_device, m_anime4kRenderPassF16, nullptr);
+        m_anime4kRenderPassF16 = VK_NULL_HANDLE;
+    }
+    if (m_anime4kRenderPassU8 != VK_NULL_HANDLE)
+    {
+        vkDestroyRenderPass(m_device, m_anime4kRenderPassU8, nullptr);
+        m_anime4kRenderPassU8 = VK_NULL_HANDLE;
+    }
+    m_anime4kCnnSets.fill(VK_NULL_HANDLE);
+    m_anime4kD2sSet = VK_NULL_HANDLE;
+    m_anime4kCharDrawDescriptor = VK_NULL_HANDLE;
+    m_anime4kFullPresentDescriptor = VK_NULL_HANDLE;
+    m_anime4kCharFbp = UINT32_MAX;
+    m_anime4kCharValid = false;
+    m_anime4kInitialized = false;
+    m_anime4kReady = false;
+}
+
+bool GSVulkanBackend::ensureAnime4KResourcesLocked()
+{
+    if (m_anime4kInitialized)
+        return m_anime4kReady;
+    m_anime4kInitialized = true;
+    m_anime4kReady = false;
+
+    if (m_device == VK_NULL_HANDLE ||
+        m_presentDescriptorLayout == VK_NULL_HANDLE ||
+        m_presentSampler == VK_NULL_HANDLE ||
+        m_descriptorLayout == VK_NULL_HANDLE ||
+        m_sampler == VK_NULL_HANDLE ||
+        m_uniformBuffer == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+
+    auto createSimpleRenderPass = [&](VkFormat format, VkAttachmentLoadOp loadOp, VkRenderPass &outPass) -> bool
+    {
+        VkAttachmentDescription color{};
+        color.format = format;
+        color.samples = VK_SAMPLE_COUNT_1_BIT;
+        color.loadOp = loadOp;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        color.initialLayout = VK_IMAGE_LAYOUT_GENERAL;
+        color.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+
+        VkAttachmentReference colorRef{};
+        colorRef.attachment = 0u;
+        colorRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+        VkSubpassDescription subpass{};
+        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        subpass.colorAttachmentCount = 1u;
+        subpass.pColorAttachments = &colorRef;
+
+        VkRenderPassCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        info.attachmentCount = 1u;
+        info.pAttachments = &color;
+        info.subpassCount = 1u;
+        info.pSubpasses = &subpass;
+        return vkCreateRenderPass(m_device, &info, nullptr, &outPass) == VK_SUCCESS;
+    };
+
+    if (!createSimpleRenderPass(VK_FORMAT_R16G16B16A16_SFLOAT, VK_ATTACHMENT_LOAD_OP_DONT_CARE, m_anime4kRenderPassF16) ||
+        !createSimpleRenderPass(VK_FORMAT_R8G8B8A8_UNORM, VK_ATTACHMENT_LOAD_OP_CLEAR, m_anime4kRenderPassU8))
+    {
+        destroyAnime4KResourcesLocked();
+        m_anime4kInitialized = true;
+        return false;
+    }
+
+    for (Anime4KSurface &surf : m_anime4kScratch)
+    {
+        if (!createAnime4KSurfaceLocked(surf, kAnime4KScratchWidth, kAnime4KScratchHeight,
+                                        VK_FORMAT_R16G16B16A16_SFLOAT, m_anime4kRenderPassF16))
+        {
+            destroyAnime4KResourcesLocked();
+            m_anime4kInitialized = true;
+            return false;
+        }
+    }
+    if (!createAnime4KSurfaceLocked(m_anime4kCharOut, kTargetWidth * 2u, kTargetHeight * 2u,
+                                    VK_FORMAT_R8G8B8A8_UNORM, m_anime4kRenderPassU8) ||
+        !createAnime4KSurfaceLocked(m_anime4kFullOut, kAnime4KFullOutWidth, kAnime4KFullOutHeight,
+                                    VK_FORMAT_R8G8B8A8_UNORM, m_anime4kRenderPassU8))
+    {
+        destroyAnime4KResourcesLocked();
+        m_anime4kInitialized = true;
+        return false;
+    }
+
+    // Transition all newly created Anime4K images into GENERAL layout once.
+    waitForFenceLocked();
+    oneTimeCommand([&](VkCommandBuffer initCmd)
+    {
+        std::array<VkImageMemoryBarrier, 11> barriers{};
+        for (size_t i = 0u; i < m_anime4kScratch.size(); ++i)
+        {
+            barriers[i] = imageBarrier(m_anime4kScratch[i].image,
+                                       VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                                       0u, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
+        }
+        barriers[9] = imageBarrier(m_anime4kCharOut.image,
+                                   VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                                   0u, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
+        barriers[10] = imageBarrier(m_anime4kFullOut.image,
+                                    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                                    0u, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT);
+        vkCmdPipelineBarrier(initCmd,
+                             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             0u, 0u, nullptr, 0u, nullptr,
+                             static_cast<uint32_t>(barriers.size()), barriers.data());
+    });
+
+    // Descriptor set layouts & pool
+    {
+        std::array<VkDescriptorSetLayoutBinding, 7> cnnBindings{};
+        for (uint32_t i = 0u; i < 7u; ++i)
+        {
+            cnnBindings[i].binding = i;
+            cnnBindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            cnnBindings[i].descriptorCount = 1u;
+            cnnBindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        }
+        VkDescriptorSetLayoutCreateInfo cnnInfo{};
+        cnnInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        cnnInfo.bindingCount = static_cast<uint32_t>(cnnBindings.size());
+        cnnInfo.pBindings = cnnBindings.data();
+        if (vkCreateDescriptorSetLayout(m_device, &cnnInfo, nullptr, &m_anime4kCnnLayout) != VK_SUCCESS)
+        {
+            destroyAnime4KResourcesLocked();
+            m_anime4kInitialized = true;
+            return false;
+        }
+
+        std::array<VkDescriptorSetLayoutBinding, 2> d2sBindings{};
+        for (uint32_t i = 0u; i < 2u; ++i)
+        {
+            d2sBindings[i].binding = i;
+            d2sBindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            d2sBindings[i].descriptorCount = 1u;
+            d2sBindings[i].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        }
+        VkDescriptorSetLayoutCreateInfo d2sInfo{};
+        d2sInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        d2sInfo.bindingCount = static_cast<uint32_t>(d2sBindings.size());
+        d2sInfo.pBindings = d2sBindings.data();
+        if (vkCreateDescriptorSetLayout(m_device, &d2sInfo, nullptr, &m_anime4kD2sLayout) != VK_SUCCESS)
+        {
+            destroyAnime4KResourcesLocked();
+            m_anime4kInitialized = true;
+            return false;
+        }
+
+        VkDescriptorPoolSize poolSizes[2]{};
+        poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        poolSizes[0].descriptorCount = 96u;
+        poolSizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+        poolSizes[1].descriptorCount = 4u;
+
+        VkDescriptorPoolCreateInfo poolInfo{};
+        poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        poolInfo.maxSets = 16u;
+        poolInfo.poolSizeCount = 2u;
+        poolInfo.pPoolSizes = poolSizes;
+        if (vkCreateDescriptorPool(m_device, &poolInfo, nullptr, &m_anime4kDescriptorPool) != VK_SUCCESS)
+        {
+            destroyAnime4KResourcesLocked();
+            m_anime4kInitialized = true;
+            return false;
+        }
+    }
+
+    // Allocate & populate descriptor sets
+    {
+        std::array<VkDescriptorSetLayout, 8> cnnLayouts{};
+        cnnLayouts.fill(m_anime4kCnnLayout);
+        VkDescriptorSetAllocateInfo allocCnn{};
+        allocCnn.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        allocCnn.descriptorPool = m_anime4kDescriptorPool;
+        allocCnn.descriptorSetCount = 8u;
+        allocCnn.pSetLayouts = cnnLayouts.data();
+        if (vkAllocateDescriptorSets(m_device, &allocCnn, m_anime4kCnnSets.data()) != VK_SUCCESS)
+        {
+            destroyAnime4KResourcesLocked();
+            m_anime4kInitialized = true;
+            return false;
+        }
+
+        for (uint32_t pass = 0u; pass < 8u; ++pass)
+        {
+            std::array<VkDescriptorImageInfo, 7> imgInfos{};
+            std::array<VkWriteDescriptorSet, 7> writes{};
+            for (uint32_t b = 0u; b < 7u; ++b)
+            {
+                const uint32_t srcIdx = (pass < 7u) ? pass : (b + 1u);
+                imgInfos[b].sampler = m_sampler;
+                imgInfos[b].imageView = m_anime4kScratch[srcIdx].view;
+                imgInfos[b].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[b].dstSet = m_anime4kCnnSets[pass];
+                writes[b].dstBinding = b;
+                writes[b].descriptorCount = 1u;
+                writes[b].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                writes[b].pImageInfo = &imgInfos[b];
+            }
+            vkUpdateDescriptorSets(m_device, static_cast<uint32_t>(writes.size()), writes.data(), 0u, nullptr);
+        }
+
+        auto allocSingle = [&](VkDescriptorSetLayout layout, VkDescriptorSet &outSet) -> bool
+        {
+            VkDescriptorSetAllocateInfo a{};
+            a.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            a.descriptorPool = m_anime4kDescriptorPool;
+            a.descriptorSetCount = 1u;
+            a.pSetLayouts = &layout;
+            return vkAllocateDescriptorSets(m_device, &a, &outSet) == VK_SUCCESS;
+        };
+
+        if (!allocSingle(m_anime4kD2sLayout, m_anime4kD2sSet) ||
+            !allocSingle(m_descriptorLayout, m_anime4kCharDrawDescriptor) ||
+            !allocSingle(m_presentDescriptorLayout, m_anime4kFullPresentDescriptor))
+        {
+            destroyAnime4KResourcesLocked();
+            m_anime4kInitialized = true;
+            return false;
+        }
+
+        // D2S descriptor set: binding 0 = prep (LINEAR), binding 1 = convLast (NEAREST)
+        {
+            VkDescriptorImageInfo imgs[2]{};
+            imgs[0] = {m_presentSampler, m_anime4kScratch[0].view, VK_IMAGE_LAYOUT_GENERAL};
+            imgs[1] = {m_sampler, m_anime4kScratch[8].view, VK_IMAGE_LAYOUT_GENERAL};
+            VkWriteDescriptorSet writes[2]{};
+            for (uint32_t i = 0u; i < 2u; ++i)
+            {
+                writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[i].dstSet = m_anime4kD2sSet;
+                writes[i].dstBinding = i;
+                writes[i].descriptorCount = 1u;
+                writes[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                writes[i].pImageInfo = &imgs[i];
+            }
+            vkUpdateDescriptorSets(m_device, 2u, writes, 0u, nullptr);
+        }
+
+        // Character draw descriptor (matches gs2d layout: binding 0 = dynamic UBO, binding 1 = charOut)
+        {
+            VkDescriptorBufferInfo bufInfo{m_uniformBuffer, 0u, sizeof(Uniforms)};
+            VkDescriptorImageInfo imgInfo{m_sampler, m_anime4kCharOut.view, VK_IMAGE_LAYOUT_GENERAL};
+            VkWriteDescriptorSet writes[2]{};
+            writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[0].dstSet = m_anime4kCharDrawDescriptor;
+            writes[0].dstBinding = 0u;
+            writes[0].descriptorCount = 1u;
+            writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+            writes[0].pBufferInfo = &bufInfo;
+            writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[1].dstSet = m_anime4kCharDrawDescriptor;
+            writes[1].dstBinding = 1u;
+            writes[1].descriptorCount = 1u;
+            writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            writes[1].pImageInfo = &imgInfo;
+            vkUpdateDescriptorSets(m_device, 2u, writes, 0u, nullptr);
+        }
+
+        // Full-frame present descriptor (matches gs_present layout: binding 0 = fullOut)
+        {
+            VkDescriptorImageInfo imgInfo{m_presentSampler, m_anime4kFullOut.view, VK_IMAGE_LAYOUT_GENERAL};
+            VkWriteDescriptorSet write{};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = m_anime4kFullPresentDescriptor;
+            write.dstBinding = 0u;
+            write.descriptorCount = 1u;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            write.pImageInfo = &imgInfo;
+            vkUpdateDescriptorSets(m_device, 1u, &write, 0u, nullptr);
+        }
+    }
+
+    // Pipeline layouts & graphics pipelines
+    auto createPipeLayout = [&](VkDescriptorSetLayout setLayout, uint32_t pcSize, VkPipelineLayout &outLayout) -> bool
+    {
+        VkPushConstantRange pcRange{VK_SHADER_STAGE_FRAGMENT_BIT, 0u, pcSize};
+        VkPipelineLayoutCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        info.setLayoutCount = 1u;
+        info.pSetLayouts = &setLayout;
+        info.pushConstantRangeCount = 1u;
+        info.pPushConstantRanges = &pcRange;
+        return vkCreatePipelineLayout(m_device, &info, nullptr, &outLayout) == VK_SUCCESS;
+    };
+
+    if (!createPipeLayout(m_presentDescriptorLayout, 48u, m_anime4kPrepPipelineLayout) ||
+        !createPipeLayout(m_anime4kCnnLayout, 8u, m_anime4kCnnPipelineLayout) ||
+        !createPipeLayout(m_anime4kD2sLayout, 32u, m_anime4kD2sPipelineLayout))
+    {
+        destroyAnime4KResourcesLocked();
+        m_anime4kInitialized = true;
+        return false;
+    }
+
+    auto createShaderModule = [&](const uint32_t *code, size_t sizeBytes) -> VkShaderModule
+    {
+        VkShaderModuleCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        info.codeSize = sizeBytes;
+        info.pCode = code;
+        VkShaderModule mod = VK_NULL_HANDLE;
+        if (vkCreateShaderModule(m_device, &info, nullptr, &mod) != VK_SUCCESS)
+            return VK_NULL_HANDLE;
+        return mod;
+    };
+
+    VkShaderModule vertMod = createShaderModule(gs_present_vert_spv, sizeof(gs_present_vert_spv));
+    VkShaderModule prepMod = createShaderModule(anime4k_prep_frag_spv, sizeof(anime4k_prep_frag_spv));
+    VkShaderModule cnnMod = createShaderModule(anime4k_cnn_frag_spv, sizeof(anime4k_cnn_frag_spv));
+    VkShaderModule d2sMod = createShaderModule(anime4k_d2s_frag_spv, sizeof(anime4k_d2s_frag_spv));
+    if (vertMod == VK_NULL_HANDLE || prepMod == VK_NULL_HANDLE ||
+        cnnMod == VK_NULL_HANDLE || d2sMod == VK_NULL_HANDLE)
+    {
+        if (vertMod) vkDestroyShaderModule(m_device, vertMod, nullptr);
+        if (prepMod) vkDestroyShaderModule(m_device, prepMod, nullptr);
+        if (cnnMod) vkDestroyShaderModule(m_device, cnnMod, nullptr);
+        if (d2sMod) vkDestroyShaderModule(m_device, d2sMod, nullptr);
+        destroyAnime4KResourcesLocked();
+        m_anime4kInitialized = true;
+        return false;
+    }
+
+    auto createFullscreenPipeline = [&](VkShaderModule fragMod,
+                                        VkPipelineLayout layout,
+                                        VkRenderPass renderPass,
+                                        const VkSpecializationInfo *specInfo,
+                                        VkPipeline &outPipe) -> bool
+    {
+        VkPipelineShaderStageCreateInfo stages[2]{};
+        stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+        stages[0].module = vertMod;
+        stages[0].pName = "main";
+        stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        stages[1].module = fragMod;
+        stages[1].pName = "main";
+        stages[1].pSpecializationInfo = specInfo;
+
+        VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+        VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        vp.viewportCount = 1u;
+        vp.scissorCount = 1u;
+
+        VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        rs.polygonMode = VK_POLYGON_MODE_FILL;
+        rs.cullMode = VK_CULL_MODE_NONE;
+        rs.frontFace = VK_FRONT_FACE_CLOCKWISE;
+        rs.lineWidth = 1.0f;
+
+        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+        VkPipelineColorBlendAttachmentState cbAtt{};
+        cbAtt.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                               VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        cb.attachmentCount = 1u;
+        cb.pAttachments = &cbAtt;
+
+        const VkDynamicState dynStates[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dyn.dynamicStateCount = 2u;
+        dyn.pDynamicStates = dynStates;
+
+        VkGraphicsPipelineCreateInfo pipeInfo{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        pipeInfo.stageCount = 2u;
+        pipeInfo.pStages = stages;
+        pipeInfo.pVertexInputState = &vi;
+        pipeInfo.pInputAssemblyState = &ia;
+        pipeInfo.pViewportState = &vp;
+        pipeInfo.pRasterizationState = &rs;
+        pipeInfo.pMultisampleState = &ms;
+        pipeInfo.pColorBlendState = &cb;
+        pipeInfo.pDynamicState = &dyn;
+        pipeInfo.layout = layout;
+        pipeInfo.renderPass = renderPass;
+        return vkCreateGraphicsPipelines(m_device, VK_NULL_HANDLE, 1u, &pipeInfo, nullptr, &outPipe) == VK_SUCCESS;
+    };
+
+    bool ok = createFullscreenPipeline(prepMod, m_anime4kPrepPipelineLayout, m_anime4kRenderPassF16, nullptr, m_anime4kPrepPipeline) &&
+              createFullscreenPipeline(d2sMod, m_anime4kD2sPipelineLayout, m_anime4kRenderPassU8, nullptr, m_anime4kD2sPipeline);
+    for (int32_t pass = 0; ok && pass < 8; ++pass)
+    {
+        VkSpecializationMapEntry mapEntry{0u, 0u, sizeof(int32_t)};
+        VkSpecializationInfo specInfo{1u, &mapEntry, sizeof(int32_t), &pass};
+        ok = createFullscreenPipeline(cnnMod, m_anime4kCnnPipelineLayout, m_anime4kRenderPassF16,
+                                      &specInfo, m_anime4kCnnPipelines[static_cast<size_t>(pass)]);
+    }
+
+    vkDestroyShaderModule(m_device, vertMod, nullptr);
+    vkDestroyShaderModule(m_device, prepMod, nullptr);
+    vkDestroyShaderModule(m_device, cnnMod, nullptr);
+    vkDestroyShaderModule(m_device, d2sMod, nullptr);
+
+    if (!ok)
+    {
+        destroyAnime4KResourcesLocked();
+        m_anime4kInitialized = true;
+        return false;
+    }
+
+    m_anime4kReady = true;
+    std::fprintf(stderr, "[gs-vulkan] Anime4K v3.2/v4 Upscale-CNN-x2 (M) ready\n");
+    return true;
+}
+
+void GSVulkanBackend::recordAnime4KPassLocked(VkCommandBuffer cmd,
+                                              const GpuTarget &sourceTarget,
+                                              bool isCharMode,
+                                              float srcOriginX,
+                                              float srcOriginY,
+                                              float srcWidth,
+                                              float srcHeight,
+                                              uint32_t activeW,
+                                              uint32_t activeH)
+{
+    activeW = std::clamp<uint32_t>(activeW, 1u, kAnime4KScratchWidth);
+    activeH = std::clamp<uint32_t>(activeH, 1u, kAnime4KScratchHeight);
+
+    const VkViewport vp1x{0.0f, 0.0f, static_cast<float>(activeW), static_cast<float>(activeH), 0.0f, 1.0f};
+    const VkRect2D sc1x{{0, 0}, {activeW, activeH}};
+
+    auto barrierWriteToRead = [&](VkImage img)
+    {
+        const VkImageMemoryBarrier b = imageBarrier(
+            img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+        vkCmdPipelineBarrier(cmd,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             0u, 0u, nullptr, 0u, nullptr, 1u, &b);
+    };
+
+    // Guard against previous frame's shader reads before overwriting shared scratch pyramid.
+    {
+        std::array<VkImageMemoryBarrier, 9> preBarriers{};
+        for (size_t i = 0u; i < m_anime4kScratch.size(); ++i)
+        {
+            preBarriers[i] = imageBarrier(m_anime4kScratch[i].image,
+                                          VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                                          VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                                          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+        }
+        vkCmdPipelineBarrier(cmd,
+                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             0u, 0u, nullptr, 0u, nullptr,
+                             static_cast<uint32_t>(preBarriers.size()), preBarriers.data());
+    }
+
+    // Pass Prep: resample source target region onto exact 1x logical grid (+ alpha bleed for characters)
+    {
+        struct PrepPC
+        {
+            float srcOriginX, srcOriginY;
+            float srcStepX, srcStepY;
+            float invSrcW, invSrcH;
+            float srcMinX, srcMinY;
+            float srcMaxX, srcMaxY;
+            int32_t alphaBleed;
+            int32_t pad0;
+        } pc{};
+        pc.srcOriginX = srcOriginX;
+        pc.srcOriginY = srcOriginY;
+        pc.srcStepX = srcWidth / static_cast<float>(activeW);
+        pc.srcStepY = srcHeight / static_cast<float>(activeH);
+        pc.invSrcW = 1.0f / static_cast<float>(targetPixelWidth());
+        pc.invSrcH = 1.0f / static_cast<float>(targetPixelHeight());
+        pc.srcMinX = srcOriginX + 0.5f;
+        pc.srcMinY = srcOriginY + 0.5f;
+        pc.srcMaxX = std::max(pc.srcMinX, srcOriginX + srcWidth - 0.5f);
+        pc.srcMaxY = std::max(pc.srcMinY, srcOriginY + srcHeight - 0.5f);
+        pc.alphaBleed = isCharMode ? 1 : 0;
+
+        VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rp.renderPass = m_anime4kRenderPassF16;
+        rp.framebuffer = m_anime4kScratch[0].framebuffer;
+        rp.renderArea = sc1x;
+        vkCmdBeginRenderPass(cmd, &rp, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_anime4kPrepPipeline);
+        vkCmdSetViewport(cmd, 0u, 1u, &vp1x);
+        vkCmdSetScissor(cmd, 0u, 1u, &sc1x);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_anime4kPrepPipelineLayout,
+                                0u, 1u, &sourceTarget.presentDescriptor, 0u, nullptr);
+        vkCmdPushConstants(cmd, m_anime4kPrepPipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0u, sizeof(pc), &pc);
+        vkCmdDraw(cmd, 3u, 1u, 0u, 0u);
+        vkCmdEndRenderPass(cmd);
+        barrierWriteToRead(m_anime4kScratch[0].image);
+    }
+
+    // Passes 0..7: Anime4K_Upscale_CNN_x2_M (conv0..conv6 + dense skip-connection conv_last)
+    const int32_t maxCoord[2] = {static_cast<int32_t>(activeW - 1u), static_cast<int32_t>(activeH - 1u)};
+    for (uint32_t pass = 0u; pass < 8u; ++pass)
+    {
+        Anime4KSurface &dst = m_anime4kScratch[pass + 1u];
+        VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rp.renderPass = m_anime4kRenderPassF16;
+        rp.framebuffer = dst.framebuffer;
+        rp.renderArea = sc1x;
+        vkCmdBeginRenderPass(cmd, &rp, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_anime4kCnnPipelines[pass]);
+        vkCmdSetViewport(cmd, 0u, 1u, &vp1x);
+        vkCmdSetScissor(cmd, 0u, 1u, &sc1x);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_anime4kCnnPipelineLayout,
+                                0u, 1u, &m_anime4kCnnSets[pass], 0u, nullptr);
+        vkCmdPushConstants(cmd, m_anime4kCnnPipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0u, sizeof(maxCoord), maxCoord);
+        vkCmdDraw(cmd, 3u, 1u, 0u, 0u);
+        vkCmdEndRenderPass(cmd);
+        barrierWriteToRead(dst.image);
+    }
+
+    // Pass D2S: 2x depth-to-space residual combine into charOut (2048x2048) or fullOut (1280x896)
+    {
+        Anime4KSurface &outSurf = isCharMode ? m_anime4kCharOut : m_anime4kFullOut;
+        const VkImageMemoryBarrier outPre = imageBarrier(
+            outSurf.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+        vkCmdPipelineBarrier(cmd,
+                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             0u, 0u, nullptr, 0u, nullptr, 1u, &outPre);
+
+        const uint32_t outW = std::min<uint32_t>(activeW * 2u, outSurf.width);
+        const uint32_t outH = std::min<uint32_t>(activeH * 2u, outSurf.height);
+        const VkViewport vp2x{0.0f, 0.0f, static_cast<float>(outW), static_cast<float>(outH), 0.0f, 1.0f};
+        const VkRect2D sc2x{{0, 0}, {outW, outH}};
+
+        struct D2SPC
+        {
+            int32_t maxCoordX, maxCoordY;
+            float activeW, activeH;
+            float invScratchW, invScratchH;
+            int32_t preserveAlpha;
+            int32_t pad0;
+        } pc{};
+        pc.maxCoordX = static_cast<int32_t>(activeW - 1u);
+        pc.maxCoordY = static_cast<int32_t>(activeH - 1u);
+        pc.activeW = static_cast<float>(activeW);
+        pc.activeH = static_cast<float>(activeH);
+        pc.invScratchW = 1.0f / static_cast<float>(kAnime4KScratchWidth);
+        pc.invScratchH = 1.0f / static_cast<float>(kAnime4KScratchHeight);
+        pc.preserveAlpha = isCharMode ? 1 : 0;
+
+        VkClearValue clearZero{};
+        clearZero.color = {{0.0f, 0.0f, 0.0f, isCharMode ? 0.0f : 1.0f}};
+        VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rp.renderPass = m_anime4kRenderPassU8;
+        rp.framebuffer = outSurf.framebuffer;
+        rp.renderArea = {{0, 0}, {outSurf.width, outSurf.height}};
+        rp.clearValueCount = 1u;
+        rp.pClearValues = &clearZero;
+        vkCmdBeginRenderPass(cmd, &rp, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_anime4kD2sPipeline);
+        vkCmdSetViewport(cmd, 0u, 1u, &vp2x);
+        vkCmdSetScissor(cmd, 0u, 1u, &sc2x);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_anime4kD2sPipelineLayout,
+                                0u, 1u, &m_anime4kD2sSet, 0u, nullptr);
+        vkCmdPushConstants(cmd, m_anime4kD2sPipelineLayout, VK_SHADER_STAGE_FRAGMENT_BIT,
+                           0u, sizeof(pc), &pc);
+        vkCmdDraw(cmd, 3u, 1u, 0u, 0u);
+        vkCmdEndRenderPass(cmd);
+    }
 }
 
 bool GSVulkanBackend::recreateSwapchainLocked()
@@ -3757,6 +4533,8 @@ bool GSVulkanBackend::recreateTargetsForScaleLocked(uint32_t newScale)
         dst.memory = m.newMemory;
         dst.view = m.newView;
         dst.framebuffer = m.newFramebuffer;
+        dst.anime4kDirty = true;
+        m_anime4kCharValid = false;
         updateTargetPresentDescriptorLocked(dst);
         updateTargetDrawDescriptorLocked(dst);
 
@@ -4409,8 +5187,15 @@ void GSVulkanBackend::executePendingLocked(const ReadbackRequest *readback)
             if ((command.clearContext.fba & 1ull) != 0ull && command.clearContext.frame.psm != GS_PSM_CT24)
                 rgba |= 0x80000000u;
 
-            if (getOrCreateTarget(command.clearContext.frame.fbp, m_command) == nullptr)
+            GpuTarget *clearTarget = getOrCreateTarget(command.clearContext.frame.fbp, m_command);
+            if (clearTarget == nullptr)
                 continue;
+            clearTarget->anime4kDirty = true;
+            if (x0 == 0u && y0 == 0u && x1 >= 511u && y1 >= 447u)
+            {
+                clearTarget->contentMaxX = 0u;
+                clearTarget->contentMaxY = 0u;
+            }
 
             OpRecord op{};
             op.isClear = true;
@@ -4657,14 +5442,25 @@ void GSVulkanBackend::executePendingLocked(const ReadbackRequest *readback)
             continue;
         }
         dstTarget->hasGpuContent = true;
+        dstTarget->anime4kDirty = true;
+        dstTarget->contentMaxX = std::max(dstTarget->contentMaxX, scissorX1 + 1u);
+        dstTarget->contentMaxY = std::max(dstTarget->contentMaxY, scissorY1 + 1u);
 
         uint32_t sampledTargetFbp = 0u;
         GpuTarget *sampledTarget = command.textureOverride
                                        ? nullptr
                                        : findGpuTargetForTextureLocked(state, sampledTargetFbp);
+        const bool useAnime4KChar = (sampledTarget != nullptr) &&
+                                    (m_presentOptions.anime4kMode == GSAnime4KMode::Characters) &&
+                                    (sampledTarget->presentDescriptor != VK_NULL_HANDLE) &&
+                                    ensureAnime4KResourcesLocked();
         GpuTexture *texture = nullptr;
         VkDescriptorSet descriptor = m_whiteTexture.descriptor;
-        if (sampledTarget != nullptr)
+        if (useAnime4KChar)
+        {
+            descriptor = m_anime4kCharDrawDescriptor;
+        }
+        else if (sampledTarget != nullptr)
         {
             descriptor = sampledTarget->drawTextureDescriptor;
         }
@@ -4679,8 +5475,12 @@ void GSVulkanBackend::executePendingLocked(const ReadbackRequest *readback)
         Uniforms uniforms{};
         uniforms.targetWidth = static_cast<float>(kTargetWidth);
         uniforms.targetHeight = static_cast<float>(kTargetHeight);
-        uniforms.textureWidth = sampledTarget ? static_cast<float>(targetW) : texW;
-        uniforms.textureHeight = sampledTarget ? static_cast<float>(targetH) : texH;
+        uniforms.textureWidth = useAnime4KChar
+                                    ? static_cast<float>(kTargetWidth * 2u)
+                                    : (sampledTarget ? static_cast<float>(targetW) : texW);
+        uniforms.textureHeight = useAnime4KChar
+                                     ? static_cast<float>(kTargetHeight * 2u)
+                                     : (sampledTarget ? static_cast<float>(targetH) : texH);
         uniforms.tme = (state.prim.tme || command.textureOverride) ? 1 : 0;
         uniforms.tcc = (state.prim.tme || command.textureOverride) ? (ctx.tex0.tcc ? 1 : 0) : 0;
         uniforms.tfx = (state.prim.tme || command.textureOverride) ? (ctx.tex0.tfx & 3) : 0;
@@ -4698,9 +5498,10 @@ void GSVulkanBackend::executePendingLocked(const ReadbackRequest *readback)
         uniforms.maxU = static_cast<int32_t>((ctx.clamp >> 14u) & 0x3FFu);
         uniforms.minV = static_cast<int32_t>((ctx.clamp >> 24u) & 0x3FFu);
         uniforms.maxV = static_cast<int32_t>((ctx.clamp >> 34u) & 0x3FFu);
-        if (sampledTarget != nullptr && scale > 1u)
+        const uint32_t sampledScale = useAnime4KChar ? 2u : scale;
+        if (sampledTarget != nullptr && sampledScale > 1u)
         {
-            const int32_t scaleI = static_cast<int32_t>(scale);
+            const int32_t scaleI = static_cast<int32_t>(sampledScale);
             if (uniforms.wrapU == 2)
             {
                 uniforms.minU *= scaleI;
@@ -4778,6 +5579,7 @@ void GSVulkanBackend::executePendingLocked(const ReadbackRequest *readback)
                       {(scissorX1 - scissorX0 + 1u) * scale, (scissorY1 - scissorY0 + 1u) * scale}};
         op.sampledTargetFbp = sampledTargetFbp;
         op.hasSampledTarget = (sampledTarget != nullptr);
+        op.useAnime4KChar = useAnime4KChar;
         ops.push_back(op);
     }
 
@@ -4821,7 +5623,8 @@ void GSVulkanBackend::executePendingLocked(const ReadbackRequest *readback)
         }
 
         // [kimikiss-recomp] Synchronize any offscreen GPU target (e.g. FBP=0x110
-        // character composite buffer) before sampling it inside this render pass.
+        // character composite buffer) before sampling it inside this render pass,
+        // and run Anime4K CNN 2x upscaling when Characters mode is enabled.
         std::array<uint32_t, 8> sampledFbps{};
         size_t sampledFbpCount = 0u;
         for (size_t scan = opIndex; scan < ops.size() && ops[scan].fbp == currentFbp; ++scan)
@@ -4829,6 +5632,7 @@ void GSVulkanBackend::executePendingLocked(const ReadbackRequest *readback)
             if (!ops[scan].hasSampledTarget)
                 continue;
             const uint32_t sf = ops[scan].sampledTargetFbp;
+            const bool wantA4k = ops[scan].useAnime4KChar;
             bool seen = false;
             for (size_t j = 0u; j < sampledFbpCount; ++j)
             {
@@ -4841,7 +5645,7 @@ void GSVulkanBackend::executePendingLocked(const ReadbackRequest *readback)
             if (!seen && sampledFbpCount < sampledFbps.size())
             {
                 sampledFbps[sampledFbpCount++] = sf;
-                const auto sit = m_targets.find(sf);
+                auto sit = m_targets.find(sf);
                 if (sit != m_targets.end() && sit->second.image != VK_NULL_HANDLE)
                 {
                     const VkImageMemoryBarrier sampleBarrier = imageBarrier(
@@ -4854,6 +5658,33 @@ void GSVulkanBackend::executePendingLocked(const ReadbackRequest *readback)
                                          VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                                          VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                                          0u, 0u, nullptr, 0u, nullptr, 1u, &sampleBarrier);
+
+                    if (wantA4k && m_anime4kReady &&
+                        (sit->second.anime4kDirty || !m_anime4kCharValid || m_anime4kCharFbp != sf))
+                    {
+                        const uint32_t rawMaxX = sit->second.contentMaxX ? sit->second.contentMaxX : kTargetWidth;
+                        const uint32_t rawMaxY = sit->second.contentMaxY ? sit->second.contentMaxY : kTargetHeight;
+                        const uint32_t activeW = std::clamp<uint32_t>((rawMaxX + 63u) & ~63u, 64u, kTargetWidth);
+                        const uint32_t activeH = std::clamp<uint32_t>((rawMaxY + 63u) & ~63u, 64u, kTargetHeight);
+                        recordAnime4KPassLocked(m_command, sit->second, /*isCharMode=*/true,
+                                                0.0f, 0.0f,
+                                                static_cast<float>(activeW * scale),
+                                                static_cast<float>(activeH * scale),
+                                                activeW, activeH);
+                        const VkImageMemoryBarrier charToSample = imageBarrier(
+                            m_anime4kCharOut.image,
+                            VK_IMAGE_LAYOUT_GENERAL,
+                            VK_IMAGE_LAYOUT_GENERAL,
+                            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                            VK_ACCESS_SHADER_READ_BIT);
+                        vkCmdPipelineBarrier(m_command,
+                                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                             0u, 0u, nullptr, 0u, nullptr, 1u, &charToSample);
+                        sit->second.anime4kDirty = false;
+                        m_anime4kCharValid = true;
+                        m_anime4kCharFbp = sf;
+                    }
                 }
             }
         }
@@ -4899,6 +5730,7 @@ void GSVulkanBackend::executePendingLocked(const ReadbackRequest *readback)
         }
 
         vkCmdEndRenderPass(m_command);
+        target.anime4kDirty = true;
     }
 
     if (readback != nullptr && displayTarget != nullptr)
