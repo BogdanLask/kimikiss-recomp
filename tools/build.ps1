@@ -161,10 +161,13 @@ if ($needRecomp) {
     $baseToml = Get-Content (Join-Path $root "game\kimikiss\kimikiss.toml") -Raw
     $elfFwd = $elfPath.Replace('\', '/')
     $genFwd = $genDir.Replace('\', '/')
-    $localToml = $baseToml -replace '(?m)^input\s*=\s*".*"$', "input = `"$elfFwd`""
-    $localToml = $localToml -replace '(?m)^output\s*=\s*".*"$', "output = `"$genFwd`""
+    $localToml = $baseToml -replace '(?m)^input\s*=\s*"[^"]*"\s*\r?$', "input = `"$elfFwd`""
+    $localToml = $localToml -replace '(?m)^output\s*=\s*"[^"]*"\s*\r?$', "output = `"$genFwd`""
+    if (-not $localToml.Contains("input = `"$elfFwd`"") -or -not $localToml.Contains("output = `"$genFwd`"")) {
+        throw "Failed to patch input/output paths in kimikiss.local.toml."
+    }
     $localTomlPath = Join-Path $cacheDir "kimikiss.local.toml"
-    Set-Content -Path $localTomlPath -Value $localToml -Encoding UTF8
+    [System.IO.File]::WriteAllText($localTomlPath, $localToml, (New-Object System.Text.UTF8Encoding($false)))
 
     Write-Host "[build] Running ps2_recomp to generate generated/ee/..."
     & $recompExe $localTomlPath
