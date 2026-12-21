@@ -18,6 +18,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $helperCode = @"
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -317,6 +318,207 @@ public class KimiKissAsyncRunner
         }
         return false;
     }
+
+    private static bool FindIsoFile(FileStream fs, string pathUpper, out uint outLsn, out uint outSize)
+    {
+        outLsn = 0;
+        outSize = 0;
+        const int kSector = 2048;
+        byte[] pvd = new byte[kSector];
+        fs.Seek(16L * kSector, SeekOrigin.Begin);
+        if (fs.Read(pvd, 0, kSector) != kSector || Encoding.ASCII.GetString(pvd, 1, 5) != "CD001")
+            return false;
+
+        uint curLsn = BitConverter.ToUInt32(pvd, 156 + 2);
+        uint curSize = Math.Min(BitConverter.ToUInt32(pvd, 156 + 10), 256u * 1024u);
+        string[] parts = pathUpper.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+        for (int pi = 0; pi < parts.Length; ++pi)
+        {
+            if (curLsn == 0 || curSize == 0) return false;
+            byte[] dir = new byte[curSize];
+            fs.Seek((long)curLsn * kSector, SeekOrigin.Begin);
+            if (fs.Read(dir, 0, (int)curSize) != (int)curSize) return false;
+
+            bool found = false;
+            int off = 0;
+            while (off + 34 <= (int)curSize)
+            {
+                int recLen = dir[off];
+                if (recLen == 0)
+                {
+                    off = ((off / kSector) + 1) * kSector;
+                    continue;
+                }
+                if (recLen < 34 || off + recLen > (int)curSize) break;
+                int nameLen = dir[off + 32];
+                if (nameLen > 0 && 33 + nameLen <= recLen)
+                {
+                    string name = Encoding.ASCII.GetString(dir, off + 33, nameLen).ToUpperInvariant();
+                    int semi = name.IndexOf(';');
+                    if (semi >= 0) name = name.Substring(0, semi);
+                    if (name == parts[pi])
+                    {
+                        uint nextLsn = BitConverter.ToUInt32(dir, off + 2);
+                        uint nextSize = BitConverter.ToUInt32(dir, off + 10);
+                        if (pi == parts.Length - 1)
+                        {
+                            outLsn = nextLsn;
+                            outSize = nextSize;
+                            return nextSize > 0;
+                        }
+                        curLsn = nextLsn;
+                        curSize = Math.Min(nextSize, 256u * 1024u);
+                        found = true;
+                        break;
+                    }
+                }
+                off += recLen;
+            }
+            if (!found) return false;
+        }
+        return false;
+    }
+
+    // Extract 128x128 BGRA32 game icon from GRAPH/GRAPH0.ARC (mc_icon/kimikiss.ico) inside the user's ISO.
+    public static byte[] ExtractIconBgraFromIso(string isoPath)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(isoPath) || !File.Exists(isoPath)) return null;
+            byte[] arc;
+            using (var fs = File.OpenRead(isoPath))
+            {
+                uint lsn, size;
+                if (!FindIsoFile(fs, "GRAPH/GRAPH0.ARC", out lsn, out size) || size > 16u * 1024u * 1024u)
+                    return null;
+                arc = new byte[size];
+                fs.Seek((long)lsn * 2048L, SeekOrigin.Begin);
+                int got = 0;
+                while (got < (int)size)
+                {
+                    int n = fs.Read(arc, got, (int)size - got);
+                    if (n <= 0) break;
+                    got += n;
+                }
+                if (got != (int)size) return null;
+            }
+
+            for (int off = 0; off + 20 <= arc.Length; off += 4)
+            {
+                if (BitConverter.ToUInt32(arc, off) != 0x00010000u) continue;
+                uint anim = BitConverter.ToUInt32(arc, off + 4);
+                uint ttype = BitConverter.ToUInt32(arc, off + 8);
+                uint res = BitConverter.ToUInt32(arc, off + 12);
+                uint nverts = BitConverter.ToUInt32(arc, off + 16);
+                if (anim < 1 || anim > 32 || ttype > 15 || (ttype & 4) == 0 ||
+                    res != 0x3F800000u || nverts < 3 || nverts > 10000)
+                    continue;
+
+                int p = off + 20 + (int)nverts * ((int)anim * 8 + 16);
+                if (p + 20 > arc.Length) continue;
+                uint nframes = BitConverter.ToUInt32(arc, p + 16);
+                if (nframes > 256) continue;
+                p += 20;
+                bool okFrames = true;
+                for (uint fr = 0; fr < nframes; ++fr)
+                {
+                    if (p + 8 > arc.Length) { okFrames = false; break; }
+                    uint nkeys = BitConverter.ToUInt32(arc, p + 4);
+                    if (nkeys > 1024) { okFrames = false; break; }
+                    p += 8 + (int)nkeys * 8;
+                }
+                if (!okFrames || p > arc.Length) continue;
+
+                ushort[] pixels = new ushort[128 * 128];
+                int pixCount = 0;
+                if ((ttype & 8) != 0)
+                {
+                    if (p + 4 > arc.Length) continue;
+                    uint rleBytes = BitConverter.ToUInt32(arc, p);
+                    p += 4;
+                    if (rleBytes == 0 || rleBytes > 128u * 1024u || p + (int)rleBytes > arc.Length) continue;
+                    int endP = p + (int)rleBytes;
+                    while (p + 2 <= endP && pixCount < pixels.Length)
+                    {
+                        ushort code = BitConverter.ToUInt16(arc, p);
+                        p += 2;
+                        if (code < 0xFF00)
+                        {
+                            if (p + 2 > endP) break;
+                            ushort val = BitConverter.ToUInt16(arc, p);
+                            p += 2;
+                            int count = Math.Min((int)code, pixels.Length - pixCount);
+                            for (int i = 0; i < count; ++i) pixels[pixCount++] = val;
+                        }
+                        else
+                        {
+                            int run = 0x10000 - code;
+                            for (int i = 0; i < run && p + 2 <= endP && pixCount < pixels.Length; ++i)
+                            {
+                                pixels[pixCount++] = BitConverter.ToUInt16(arc, p);
+                                p += 2;
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    if (p + 128 * 128 * 2 > arc.Length) continue;
+                    for (int i = 0; i < pixels.Length; ++i)
+                        pixels[pixCount++] = BitConverter.ToUInt16(arc, p + i * 2);
+                }
+
+                if (pixCount != 128 * 128) continue;
+
+                byte[] bgra = new byte[128 * 128 * 4];
+                for (int i = 0; i < 128 * 128; ++i)
+                {
+                    ushort val = pixels[i];
+                    byte r = (byte)(((val >> 0) & 31) * 255 / 31);
+                    byte g = (byte)(((val >> 5) & 31) * 255 / 31);
+                    byte b = (byte)(((val >> 10) & 31) * 255 / 31);
+                    bgra[i * 4 + 0] = b;
+                    bgra[i * 4 + 1] = g;
+                    bgra[i * 4 + 2] = r;
+                    bgra[i * 4 + 3] = 255;
+                }
+
+                bool[] visited = new bool[128 * 128];
+                var q = new Queue<int>(4096);
+                Action<int> trySeed = idx =>
+                {
+                    if (!visited[idx] &&
+                        bgra[idx * 4 + 0] == 255 &&
+                        bgra[idx * 4 + 1] == 255 &&
+                        bgra[idx * 4 + 2] == 255)
+                    {
+                        visited[idx] = true;
+                        q.Enqueue(idx);
+                    }
+                };
+                for (int x = 0; x < 128; ++x) trySeed(x);
+                for (int y = 0; y < 128; ++y)
+                {
+                    trySeed(y * 128 + 0);
+                    trySeed(y * 128 + 127);
+                }
+                while (q.Count > 0)
+                {
+                    int idx = q.Dequeue();
+                    bgra[idx * 4 + 3] = 0;
+                    int x = idx & 127;
+                    int y = idx >> 7;
+                    if (x > 0) trySeed(idx - 1);
+                    if (x < 127) trySeed(idx + 1);
+                    if (y > 0) trySeed(idx - 128);
+                    if (y < 127) trySeed(idx + 128);
+                }
+                return bgra;
+            }
+        }
+        catch { }
+        return null;
+    }
 }
 "@
 
@@ -329,6 +531,7 @@ $RunnerExe  = Join-Path $ReleaseDir "ps2EntryRunner.exe"
 $IniPath    = Join-Path $ReleaseDir "kimikiss.ini"
 $LocalDir   = Join-Path $RepoRoot ".local"
 $CachedElf  = Join-Path $LocalDir "SLPS_258.50"
+$CachedIcon = Join-Path $RepoRoot "out\launcher_cache\kimikiss_icon.png"
 $BuildPs1   = Join-Path $RepoRoot "tools\build.ps1"
 $PatchTools = Join-Path $RepoRoot "out\patch_tools"
 
@@ -668,7 +871,9 @@ function Detect-Prerequisites {
 
     <!-- Header -->
     <DockPanel Grid.Row="0" Margin="0,0,0,10" LastChildFill="False">
-      <StackPanel DockPanel.Dock="Left">
+      <Image x:Name="ImgHeaderIcon" DockPanel.Dock="Left" Width="44" Height="44" Margin="0,0,12,0"
+             VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
+      <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
         <TextBlock Text="KimiKiss: EbiKore+  —  Native PC Port" FontSize="20" FontWeight="SemiBold" Foreground="#F6C1CE"/>
         <TextBlock Text="Vulkan GS Renderer  •  60 FPS  •  Xbox / DualShock / Keyboard  •  Optional English Patch Support"
                    FontSize="12" Foreground="#9AA4B2" Margin="0,2,0,0"/>
@@ -994,6 +1199,68 @@ $runner = New-Object KimiKissAsyncRunner
 $script:currentConfig = Load-HostConfig $IniPath
 $script:isoInfo = $null
 $script:pendingPatchedIso = ""
+$script:iconSourceIso = ""
+
+function New-FallbackLauncherIcon {
+    $dv = New-Object System.Windows.Media.DrawingVisual
+    $dc = $dv.RenderOpen()
+    $bgBrush = New-Object System.Windows.Media.LinearGradientBrush(
+        [System.Windows.Media.Color]::FromRgb(235, 92, 132),
+        [System.Windows.Media.Color]::FromRgb(166, 59, 91),
+        45.0)
+    $pen = New-Object System.Windows.Media.Pen([System.Windows.Media.Brushes]::White, 3.0)
+    $dc.DrawRoundedRectangle($bgBrush, $pen, (New-Object System.Windows.Rect(6, 6, 116, 116)), 26, 26)
+    $tf = New-Object System.Windows.Media.Typeface(
+        (New-Object System.Windows.Media.FontFamily("Segoe UI")),
+        [System.Windows.FontStyles]::Normal,
+        [System.Windows.FontWeights]::Bold,
+        [System.Windows.FontStretches]::Normal)
+    $ft = New-Object System.Windows.Media.FormattedText(
+        "K", $Inv, [System.Windows.FlowDirection]::LeftToRight, $tf, 74, [System.Windows.Media.Brushes]::White)
+    $dc.DrawText($ft, (New-Object System.Windows.Point((128 - $ft.Width) / 2.0, (128 - $ft.Height) / 2.0 - 2.0)))
+    $dc.Close()
+    $rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap(128, 128, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
+    $rtb.Render($dv)
+    $rtb.Freeze()
+    return $rtb
+}
+
+function Update-LauncherIcon([string]$isoPath) {
+    $bmp = $null
+    try {
+        if ($isoPath -and (Test-Path -LiteralPath $isoPath) -and (($script:iconSourceIso -ne $isoPath) -or (-not (Test-Path -LiteralPath $CachedIcon)))) {
+            $bgra = [KimiKissAsyncRunner]::ExtractIconBgraFromIso($isoPath)
+            if ($bgra -and $bgra.Length -eq (128 * 128 * 4)) {
+                $bmp = [System.Windows.Media.Imaging.BitmapSource]::Create(
+                    128, 128, 96, 96, [System.Windows.Media.PixelFormats]::Bgra32, $null, $bgra, 128 * 4)
+                $bmp.Freeze()
+                $script:iconSourceIso = $isoPath
+                try {
+                    $cacheDir = Split-Path -Parent $CachedIcon
+                    if (-not (Test-Path -LiteralPath $cacheDir)) { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null }
+                    $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+                    $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+                    $fs = [System.IO.File]::Create($CachedIcon)
+                    try { $enc.Save($fs) } finally { $fs.Dispose() }
+                } catch {}
+            }
+        }
+        if (-not $bmp -and (Test-Path -LiteralPath $CachedIcon)) {
+            $bi = New-Object System.Windows.Media.Imaging.BitmapImage
+            $bi.BeginInit()
+            $bi.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+            $bi.UriSource = New-Object System.Uri($CachedIcon, [System.UriKind]::Absolute)
+            $bi.EndInit()
+            $bi.Freeze()
+            $bmp = $bi
+        }
+    } catch {}
+    if (-not $bmp) {
+        $bmp = New-FallbackLauncherIcon
+    }
+    $window.Icon = $bmp
+    if ($controls.ImgHeaderIcon) { $controls.ImgHeaderIcon.Source = $bmp }
+}
 
 function Append-Log([string]$msg) {
     $controls.TxtLog.AppendText("$msg`r`n")
@@ -1157,6 +1424,8 @@ function Refresh-AllStatus {
     $controls.BtnPlay.IsEnabled  = (-not $busy) -and $pre.RunnerBuilt -and $isoValid
     $controls.BtnApplyEnPatch.IsEnabled = (-not $busy) -and $isoValid -and (-not ($script:isoInfo.DetectedD027))
     $controls.BtnCancelTask.IsEnabled = $busy
+
+    Update-LauncherIcon ($isoPath)
 }
 
 function Browse-IsoFile {

@@ -179,18 +179,19 @@ int main(int argc, char *argv[])
         std::string elfName = pathObj.filename().string();
         std::string normalizedId = normalizeGameId(elfName);
 
-        std::string windowTitle = "PS2-Recomp | ";
+        // [kimikiss-recomp] Use the game title directly when known; keep PS2-Recomp fallback otherwise.
+        std::string windowTitle;
         const char *gameName = getGameName(normalizedId);
 
 #if !defined(PLATFORM_VITA)
         if (gameName)
         {
-            windowTitle += std::string(gameName) + " | " + elfName;
+            windowTitle = gameName;
         }
         else
 #endif
         {
-            windowTitle += elfName;
+            windowTitle = "PS2-Recomp | " + elfName;
         }
 
         PS2Runtime runtime;

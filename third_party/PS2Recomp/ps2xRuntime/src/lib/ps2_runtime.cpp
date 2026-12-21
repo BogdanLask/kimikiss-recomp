@@ -859,6 +859,111 @@ void PS2Runtime::getWindowSize(int &outWidth, int &outHeight) const
     outHeight = m_windowedHeight;
 }
 
+// [kimikiss-recomp] Update base window title (both GLFW/Vulkan and raylib fallback).
+void PS2Runtime::setWindowTitle(const std::string &title)
+{
+    g_baseWindowTitle = title.empty() ? "PS2 Game" : title;
+#if defined(PS2X_ENABLE_VULKAN) && !defined(PLATFORM_VITA) && !defined(__ANDROID__)
+    if (m_useVulkanSwapchain && m_glfwWindow != nullptr)
+    {
+        glfwSetWindowTitle(static_cast<GLFWwindow *>(m_glfwWindow), g_baseWindowTitle.c_str());
+        return;
+    }
+#endif
+#if !defined(PLATFORM_VITA) && !defined(__ANDROID__)
+    if (IsWindowReady())
+    {
+        SetWindowTitle(g_baseWindowTitle.c_str());
+    }
+#endif
+}
+
+// [kimikiss-recomp] Apply an RGBA8 window/taskbar icon (with premultiplied-alpha
+// mip-downsampling for crisp Windows titlebar + taskbar icons on GLFW).
+void PS2Runtime::setWindowIconRgba(int width, int height, const uint8_t *rgbaPixels)
+{
+    if (width <= 0 || height <= 0 || rgbaPixels == nullptr)
+        return;
+
+    auto downsampleRgba = [](const uint8_t *src, int srcW, int srcH, int dstW, int dstH) -> std::vector<uint8_t>
+    {
+        std::vector<uint8_t> dst(static_cast<size_t>(dstW) * static_cast<size_t>(dstH) * 4u, 0u);
+        for (int dy = 0; dy < dstH; ++dy)
+        {
+            const float y0 = (static_cast<float>(dy) * static_cast<float>(srcH)) / static_cast<float>(dstH);
+            const float y1 = (static_cast<float>(dy + 1) * static_cast<float>(srcH)) / static_cast<float>(dstH);
+            const int iy0 = std::clamp(static_cast<int>(std::floor(y0)), 0, srcH - 1);
+            const int iy1 = std::clamp(static_cast<int>(std::ceil(y1)), iy0 + 1, srcH);
+            for (int dx = 0; dx < dstW; ++dx)
+            {
+                const float x0 = (static_cast<float>(dx) * static_cast<float>(srcW)) / static_cast<float>(dstW);
+                const float x1 = (static_cast<float>(dx + 1) * static_cast<float>(srcW)) / static_cast<float>(dstW);
+                const int ix0 = std::clamp(static_cast<int>(std::floor(x0)), 0, srcW - 1);
+                const int ix1 = std::clamp(static_cast<int>(std::ceil(x1)), ix0 + 1, srcW);
+
+                float sumR = 0.0f, sumG = 0.0f, sumB = 0.0f, sumA = 0.0f, totalW = 0.0f;
+                for (int sy = iy0; sy < iy1; ++sy)
+                {
+                    const float wy = std::min(y1, static_cast<float>(sy + 1)) - std::max(y0, static_cast<float>(sy));
+                    for (int sx = ix0; sx < ix1; ++sx)
+                    {
+                        const float wx = std::min(x1, static_cast<float>(sx + 1)) - std::max(x0, static_cast<float>(sx));
+                        const float w = wx * wy;
+                        const size_t idx = (static_cast<size_t>(sy) * static_cast<size_t>(srcW) + static_cast<size_t>(sx)) * 4u;
+                        const float a = static_cast<float>(src[idx + 3u]) / 255.0f;
+                        sumR += static_cast<float>(src[idx + 0u]) * a * w;
+                        sumG += static_cast<float>(src[idx + 1u]) * a * w;
+                        sumB += static_cast<float>(src[idx + 2u]) * a * w;
+                        sumA += a * w;
+                        totalW += w;
+                    }
+                }
+
+                const size_t outIdx = (static_cast<size_t>(dy) * static_cast<size_t>(dstW) + static_cast<size_t>(dx)) * 4u;
+                if (totalW > 0.0f && sumA > 1e-5f)
+                {
+                    dst[outIdx + 0u] = static_cast<uint8_t>(std::clamp(std::lround(sumR / sumA), 0l, 255l));
+                    dst[outIdx + 1u] = static_cast<uint8_t>(std::clamp(std::lround(sumG / sumA), 0l, 255l));
+                    dst[outIdx + 2u] = static_cast<uint8_t>(std::clamp(std::lround(sumB / sumA), 0l, 255l));
+                    dst[outIdx + 3u] = static_cast<uint8_t>(std::clamp(std::lround((sumA / totalW) * 255.0f), 0l, 255l));
+                }
+            }
+        }
+        return dst;
+    };
+
+#if defined(PS2X_ENABLE_VULKAN) && !defined(PLATFORM_VITA) && !defined(__ANDROID__)
+    if (m_useVulkanSwapchain && m_glfwWindow != nullptr)
+    {
+        std::vector<uint8_t> base(rgbaPixels, rgbaPixels + static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+        std::vector<uint8_t> mip48 = downsampleRgba(base.data(), width, height, 48, 48);
+        std::vector<uint8_t> mip32 = downsampleRgba(base.data(), width, height, 32, 32);
+        std::vector<uint8_t> mip16 = downsampleRgba(base.data(), width, height, 16, 16);
+
+        GLFWimage images[4]{};
+        images[0] = { width, height, base.data() };
+        images[1] = { 48, 48, mip48.data() };
+        images[2] = { 32, 32, mip32.data() };
+        images[3] = { 16, 16, mip16.data() };
+        glfwSetWindowIcon(static_cast<GLFWwindow *>(m_glfwWindow), 4, images);
+        return;
+    }
+#endif
+#if !defined(PLATFORM_VITA) && !defined(__ANDROID__)
+    if (IsWindowReady())
+    {
+        std::vector<uint8_t> copy(rgbaPixels, rgbaPixels + static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+        Image img{};
+        img.data = copy.data();
+        img.width = width;
+        img.height = height;
+        img.mipmaps = 1;
+        img.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
+        SetWindowIcon(img);
+    }
+#endif
+}
+
 void PS2Runtime::toggleFullscreen()
 {
 #if defined(PS2X_ENABLE_VULKAN) && !defined(PLATFORM_VITA) && !defined(__ANDROID__)

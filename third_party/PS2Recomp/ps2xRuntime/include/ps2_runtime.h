@@ -378,6 +378,8 @@ public:
     void toggleFullscreen();
     void setWindowResolution(int width, int height);
     void getWindowSize(int &outWidth, int &outHeight) const;
+    void setWindowTitle(const std::string &title);
+    void setWindowIconRgba(int width, int height, const uint8_t *rgbaPixels);
     [[nodiscard]] void *activeVulkanOverlayCommandBuffer() const noexcept { return m_activeVulkanOverlayCmd; }
     void setVulkanOverlayFrameReady(bool ready) noexcept { m_vulkanOverlayFrameReady = ready; }
 

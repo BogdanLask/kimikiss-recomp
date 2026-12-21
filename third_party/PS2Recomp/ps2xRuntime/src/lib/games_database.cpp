@@ -7,6 +7,7 @@ static const std::unordered_map<std::string, std::string> gameDatabase =
     { "SLKA-25080", ".hack Vol. 1 - Infection (Korea)" },
     { "SLPS-25143", ".hack Vol. 2 - Mutation (Japan)" },
     { "SLPS-25158", ".hack Vol. 3 - Erosion Pollution (Japan)" },
+    { "SLPS-25850", "KimiKiss: EbiKore+" }, // [kimikiss-recomp]
     { "SLUS-20579", "007 - NightFire (USA)" },
     { "SLES-51258", "007 - Nightfire (Europe)" },
     { "SLES-51260", "007 - Nightfire (Europe)" },

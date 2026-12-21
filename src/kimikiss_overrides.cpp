@@ -295,6 +295,289 @@ namespace
         return false;
     }
 
+    // [kimikiss-recomp] Resolve a '/'-separated path inside an ISO9660 image (e.g. "GRAPH/GRAPH0.ARC").
+    bool findIsoFileEntry(std::ifstream &f, const char *pathUpper, uint32_t &outLsn, uint32_t &outSize)
+    {
+        outLsn = 0u;
+        outSize = 0u;
+        constexpr uint64_t kSector = 2048ull;
+        uint8_t pvd[kSector]{};
+        f.seekg(static_cast<std::streamoff>(16ull * kSector), std::ios::beg);
+        if (!f.read(reinterpret_cast<char *>(pvd), kSector) || std::memcmp(pvd + 1, "CD001", 5) != 0)
+            return false;
+
+        auto rd32 = [](const uint8_t *p) -> uint32_t
+        {
+            return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8u) |
+                   (static_cast<uint32_t>(p[2]) << 16u) | (static_cast<uint32_t>(p[3]) << 24u);
+        };
+
+        uint32_t curLsn = rd32(pvd + 156 + 2);
+        uint32_t curSize = std::min<uint32_t>(rd32(pvd + 156 + 10), 256u * 1024u);
+
+        std::string fullPath = pathUpper ? pathUpper : "";
+        size_t pos = 0u;
+        while (pos < fullPath.size())
+        {
+            const size_t slash = fullPath.find('/', pos);
+            const std::string part = (slash == std::string::npos)
+                                         ? fullPath.substr(pos)
+                                         : fullPath.substr(pos, slash - pos);
+            const bool isLast = (slash == std::string::npos);
+            pos = isLast ? fullPath.size() : (slash + 1u);
+            if (part.empty())
+                continue;
+
+            if (curLsn == 0u || curSize == 0u)
+                return false;
+            std::vector<uint8_t> dirBuf(curSize, 0u);
+            f.seekg(static_cast<std::streamoff>(static_cast<uint64_t>(curLsn) * kSector), std::ios::beg);
+            if (!f.read(reinterpret_cast<char *>(dirBuf.data()), curSize))
+                return false;
+
+            bool found = false;
+            for (uint32_t off = 0u; off + 34u <= curSize;)
+            {
+                const uint8_t recLen = dirBuf[off];
+                if (recLen == 0u)
+                {
+                    off = ((off / static_cast<uint32_t>(kSector)) + 1u) * static_cast<uint32_t>(kSector);
+                    continue;
+                }
+                if (recLen < 34u || off + recLen > curSize)
+                    break;
+                const uint8_t *rec = dirBuf.data() + off;
+                const uint8_t nameLen = rec[32];
+                if (nameLen > 0u && 33u + nameLen <= recLen)
+                {
+                    std::string name(reinterpret_cast<const char *>(rec + 33), nameLen);
+                    if (const size_t semi = name.find(';'); semi != std::string::npos)
+                        name.resize(semi);
+                    for (char &c : name)
+                        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                    if (name == part)
+                    {
+                        const uint32_t nextLsn = rd32(rec + 2);
+                        const uint32_t nextSize = rd32(rec + 10);
+                        if (isLast)
+                        {
+                            outLsn = nextLsn;
+                            outSize = nextSize;
+                            return nextSize > 0u;
+                        }
+                        curLsn = nextLsn;
+                        curSize = std::min<uint32_t>(nextSize, 256u * 1024u);
+                        found = true;
+                        break;
+                    }
+                }
+                off += recLen;
+            }
+            if (!found)
+                return false;
+        }
+        return false;
+    }
+
+    // [kimikiss-recomp] Decode KimiKiss's embedded PS2 Memory Card save icon
+    // (mc_icon/kimikiss.ico inside GRAPH/GRAPH0.ARC) into a 128x128 RGBA8 image
+    // with top/left/right-edge white background flood-filled to transparent.
+    bool decodePs2SaveIconFromArc(const std::vector<uint8_t> &arc, std::vector<uint8_t> &outRgba128)
+    {
+        auto rd16 = [&](size_t o) -> uint16_t
+        {
+            return static_cast<uint16_t>(arc[o]) | (static_cast<uint16_t>(arc[o + 1]) << 8u);
+        };
+        auto rd32 = [&](size_t o) -> uint32_t
+        {
+            return static_cast<uint32_t>(arc[o]) | (static_cast<uint32_t>(arc[o + 1]) << 8u) |
+                   (static_cast<uint32_t>(arc[o + 2]) << 16u) | (static_cast<uint32_t>(arc[o + 3]) << 24u);
+        };
+
+        for (size_t off = 0u; off + 20u <= arc.size(); off += 4u)
+        {
+            if (rd32(off) != 0x00010000u)
+                continue;
+            const uint32_t anim = rd32(off + 4u);
+            const uint32_t ttype = rd32(off + 8u);
+            const uint32_t res = rd32(off + 12u);
+            const uint32_t nverts = rd32(off + 16u);
+            if (anim < 1u || anim > 32u || ttype > 15u || (ttype & 4u) == 0u ||
+                res != 0x3F800000u || nverts < 3u || nverts > 10000u)
+                continue;
+
+            size_t p = off + 20u + static_cast<size_t>(nverts) * (static_cast<size_t>(anim) * 8u + 16u);
+            if (p + 20u > arc.size())
+                continue;
+            const uint32_t nframes = rd32(p + 16u);
+            if (nframes > 256u)
+                continue;
+            p += 20u;
+            bool okFrames = true;
+            for (uint32_t fr = 0u; fr < nframes; ++fr)
+            {
+                if (p + 8u > arc.size())
+                {
+                    okFrames = false;
+                    break;
+                }
+                const uint32_t nkeys = rd32(p + 4u);
+                if (nkeys > 1024u)
+                {
+                    okFrames = false;
+                    break;
+                }
+                p += 8u + static_cast<size_t>(nkeys) * 8u;
+            }
+            if (!okFrames || p > arc.size())
+                continue;
+
+            std::vector<uint16_t> pixels;
+            pixels.reserve(128u * 128u);
+            if ((ttype & 8u) != 0u)
+            {
+                if (p + 4u > arc.size())
+                    continue;
+                const uint32_t rleBytes = rd32(p);
+                p += 4u;
+                if (rleBytes == 0u || rleBytes > 128u * 1024u || p + rleBytes > arc.size())
+                    continue;
+                const size_t endP = p + rleBytes;
+                while (p + 2u <= endP && pixels.size() < 128u * 128u)
+                {
+                    const uint16_t code = rd16(p);
+                    p += 2u;
+                    if (code < 0xFF00u)
+                    {
+                        if (p + 2u > endP)
+                            break;
+                        const uint16_t val = rd16(p);
+                        p += 2u;
+                        const size_t count = std::min<size_t>(code, 128u * 128u - pixels.size());
+                        pixels.insert(pixels.end(), count, val);
+                    }
+                    else
+                    {
+                        const size_t run = static_cast<size_t>(0x10000u - code);
+                        for (size_t i = 0u; i < run && p + 2u <= endP && pixels.size() < 128u * 128u; ++i)
+                        {
+                            pixels.push_back(rd16(p));
+                            p += 2u;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                if (p + 128u * 128u * 2u > arc.size())
+                    continue;
+                for (size_t i = 0u; i < 128u * 128u; ++i)
+                {
+                    pixels.push_back(rd16(p + i * 2u));
+                }
+            }
+
+            if (pixels.size() != 128u * 128u)
+                continue;
+
+            outRgba128.assign(128u * 128u * 4u, 255u);
+            for (size_t i = 0u; i < 128u * 128u; ++i)
+            {
+                const uint16_t val = pixels[i];
+                outRgba128[i * 4u + 0u] = static_cast<uint8_t>(((val >> 0u) & 31u) * 255u / 31u);
+                outRgba128[i * 4u + 1u] = static_cast<uint8_t>(((val >> 5u) & 31u) * 255u / 31u);
+                outRgba128[i * 4u + 2u] = static_cast<uint8_t>(((val >> 10u) & 31u) * 255u / 31u);
+                outRgba128[i * 4u + 3u] = 255u;
+            }
+
+            // Flood-fill pure-white (0x7FFF) outer background from top, left, and right
+            // edges only (preserving Mao's white uniform along the bottom edge).
+            auto isWhiteBg = [&](uint32_t idx) -> bool
+            {
+                return outRgba128[idx * 4u + 0u] == 255u &&
+                       outRgba128[idx * 4u + 1u] == 255u &&
+                       outRgba128[idx * 4u + 2u] == 255u;
+            };
+            std::vector<uint8_t> visited(128u * 128u, 0u);
+            std::vector<uint32_t> queue;
+            queue.reserve(8192u);
+            auto pushSeed = [&](uint32_t idx)
+            {
+                if (!visited[idx] && isWhiteBg(idx))
+                {
+                    visited[idx] = 1u;
+                    queue.push_back(idx);
+                }
+            };
+            for (uint32_t x = 0u; x < 128u; ++x)
+                pushSeed(x);
+            for (uint32_t y = 0u; y < 128u; ++y)
+            {
+                pushSeed(y * 128u + 0u);
+                pushSeed(y * 128u + 127u);
+            }
+            for (size_t head = 0u; head < queue.size(); ++head)
+            {
+                const uint32_t idx = queue[head];
+                outRgba128[idx * 4u + 3u] = 0u;
+                const uint32_t x = idx & 127u;
+                const uint32_t y = idx >> 7u;
+                if (x > 0u) pushSeed(idx - 1u);
+                if (x < 127u) pushSeed(idx + 1u);
+                if (y > 0u) pushSeed(idx - 128u);
+                if (y < 127u) pushSeed(idx + 128u);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    bool loadKimiKissWindowIcon(const PS2Runtime::IoPaths &io, std::vector<uint8_t> &outRgba128)
+    {
+        auto readWholeFile = [](const std::filesystem::path &p, std::vector<uint8_t> &buf) -> bool
+        {
+            std::ifstream f(p, std::ios::binary | std::ios::ate);
+            if (!f.is_open())
+                return false;
+            const auto sz = f.tellg();
+            if (sz <= 0 || sz > 16ll * 1024ll * 1024ll)
+                return false;
+            buf.resize(static_cast<size_t>(sz));
+            f.seekg(0, std::ios::beg);
+            return static_cast<bool>(f.read(reinterpret_cast<char *>(buf.data()), sz));
+        };
+
+        std::vector<uint8_t> arc;
+        if (!io.modRoot.empty())
+        {
+            std::error_code ec;
+            const auto modArc = io.modRoot / "GRAPH" / "GRAPH0.ARC";
+            if (std::filesystem::is_regular_file(modArc, ec) &&
+                readWholeFile(modArc, arc) &&
+                decodePs2SaveIconFromArc(arc, outRgba128))
+            {
+                return true;
+            }
+        }
+        if (!io.cdImage.empty())
+        {
+            std::ifstream f(io.cdImage, std::ios::binary);
+            uint32_t lsn = 0u, size = 0u;
+            if (f.is_open() && findIsoFileEntry(f, "GRAPH/GRAPH0.ARC", lsn, size) &&
+                size <= 16u * 1024u * 1024u)
+            {
+                arc.resize(size);
+                f.seekg(static_cast<std::streamoff>(static_cast<uint64_t>(lsn) * 2048ull), std::ios::beg);
+                if (f.read(reinterpret_cast<char *>(arc.data()), size) &&
+                    decodePs2SaveIconFromArc(arc, outRgba128))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     bool readElfVaddrBytes(const std::vector<uint8_t> &elf, uint32_t vaddr, uint32_t size, uint8_t *out)
     {
         if (elf.size() < 52u || std::memcmp(elf.data(), "\x7F" "ELF", 4) != 0)
@@ -1096,6 +1379,18 @@ namespace
                          ? "(none)"
                          : PS2Runtime::getIoPaths().modRoot.string().c_str(),
                      modStatusBuf);
+
+        // [kimikiss-recomp] Set authentic game window title and load the PS2 save
+        // icon (mc_icon/kimikiss.ico from GRAPH/GRAPH0.ARC) as the window/taskbar icon.
+        runtime.setWindowTitle("KimiKiss: EbiKore+");
+        {
+            std::vector<uint8_t> iconRgba;
+            if (loadKimiKissWindowIcon(PS2Runtime::getIoPaths(), iconRgba))
+            {
+                runtime.setWindowIconRgba(128, 128, iconRgba.data());
+                std::fprintf(stderr, "[kimikiss] loaded 128x128 window icon from GRAPH/GRAPH0.ARC\n");
+            }
+        }
 
         // The game boots with Sony's IOPRP310 image. The runtime HLEs the IOP
         // kernel, but the image also carries the CDVD EE driver that serves

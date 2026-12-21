@@ -44,7 +44,8 @@
 - **End-user PC Settings overlay (`F2` / `Alt+O`):** Four-tab ImGui window (**Display**, **Controller & Mouse**, **Audio**, **Paths & Mods**), separate from the **`F1`** developer debugger.
 - **Audio QoL (`PS2HostAudio`):** Lock-free master volume (`0–100%`), mute toggle, and mute-when-unfocused (without affecting raw `PS2X_DUMP_AUDIO` WAV captures).
 - **Portable ISO & save discovery:** Auto-discovers ISO paths via `PS2X_ISO` -> `kimikiss.ini` `iso_path` -> config/cwd/ELF directories, and supports configurable save paths (`PS2X_SAVE_DIR` / `save_dir`).
-- **Windows WPF Launcher (`KimiKissLauncher.bat` / `tools/launcher.ps1`):** Zero-dependency setup, build, settings, optional on-demand English xdelta patch helper, and launch UI.
+- **Windows WPF Launcher (`KimiKissLauncher.bat` / `tools/launcher.ps1`):** Zero-dependency setup, build, settings, optional on-demand English xdelta patch helper, dynamic window/header icon extracted from the selected ISO's PS2 save icon (`GRAPH/GRAPH0.ARC` → `mc_icon/kimikiss.ico`, cached in gitignored `out/launcher_cache/kimikiss_icon.png`, with an original vector fallback before ISO selection), and launch UI.
+- **Game window title & icon:** Displays `KimiKiss: EbiKore+` in the title bar and decodes the 128×128 PS2 Memory Card save icon (`mc_icon/kimikiss.ico`) directly from the user's ISO at boot for the window/taskbar icon (zero copyrighted assets committed to the repo).
 
 ## 4. Unofficial English Translation & Loose-File Mods
 
