@@ -171,8 +171,10 @@ On the clean JP ISO, `check` reports `size=0x402927 count=386 B0=0x1B8E`.
 | `PS2X_TRACE_GUEST_HEAP=1` | Guest heap allocations/frees (verbose during VM GC) |
 | `PS2X_WATCH_ADDR=<hex>`, `PS2X_WATCH_SIZE=<hex>` | Guest memory write watchpoint |
 | `PS2X_TRACE_HOST_EXIT=<file>` | Write host lifecycle checkpoints to a file |
-| `PS2X_PAD_FILE=<path>` | File-driven hex pad mask for automated tests |
+| `PS2X_PAD_FILE=<path>` | File-driven hex pad mask (`mask [lx ly rx ry]`) for automated tests |
 | `PS2X_PAD_AUTOSTART=1` | Hold Start/Circle/Cross for automated boot tests |
+| `PS2X_SMOKE_EVENT=c,t,s` | Redirect the first `K2_Script>>execEvent` call to `(char,type,sub)` (e.g., `6,24,1` for `MIT_KOK_B` Ending) |
+| `PS2X_SMOKE_TRACE=1` | Log high-level `K2_Script` scene/day/ending milestones (`[smoke]`) |
 
 ## Regression Checklist
 

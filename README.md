@@ -69,6 +69,7 @@ Three ways to use it (after completing the initial build with your clean Japanes
 | L2 / R2 | `1` / `3` | `LT` / `RT` |
 | Start / Select | `Space` / `Tab` | `Menu` / `View` (`Start` / `Select`) |
 | L3 / R3 | `Left Ctrl` / `Right Ctrl` | `LS` / `RS` |
+| Left Stick (`*_FEV` / Omake camera) | `I` / `J` / `K` / `L` | Left Stick |
 | VN Mouse *(opt-in)* | Left-Click = `○`, Right-Click = `×`, Scroll = Up/Down | — |
 
 | Hotkey | Function |

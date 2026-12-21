@@ -34,7 +34,7 @@
 
 - **Auto-detect & slot selection:** Automatically binds the first connected GLFW gamepad (`gamepad_index = -1`), or lets the user pin a specific slot (`0..15`).
 - **Focus guard (`ignore_unfocused = true`):** Ignores keyboard, gamepad, and mouse input and zeros active rumble whenever the window is unfocused or minimized.
-- **Ergonomics:** Optional `Swap A/B`, opt-in `Left Stick -> D-Pad` menu navigation with configurable deadzone (while preserving real analog stick axes for the 7 `*_FEV`/`PLY_JEV` scripts), and configurable `LT`/`RT` trigger threshold.
+- **Ergonomics:** Optional `Swap A/B`, opt-in `Left Stick -> D-Pad` menu navigation with configurable deadzone (while preserving real analog stick axes for the 7 `*_FEV`/`PLY_JEV` scripts, plus dedicated `I/J/K/L` Left Stick keys for keyboard-only players), and configurable `LT`/`RT` trigger threshold.
 - **Windows XInput rumble:** Maps KimiKiss's `scePadSetActAlign` / `scePadSetActDirect` small and large motor commands (~27+ scenes and in-game Settings) to dynamic `xinput1_4.dll` `XInputSetState`, with configurable strength, a 500 ms Test Rumble action in `F2`, and automatic motor shutoff on unfocus/exit.
 - **Optional VN mouse controls (`mouse.enabled = false` default):** Left-click = `○`, Right-click = `×`, Scroll wheel = D-Pad Up/Down (suppressed whenever `F1`/`F2` ImGui overlays capture input).
 
@@ -64,4 +64,4 @@ Native, opt-in support for [BrokenMesh/KimiKiss_AI_Translation](https://github.c
 - **Optional future stretch goals:**
   - True `16:9` / ultrawide scene-layer hooks in the `0x2C06C0` scene manager (anchoring UI inside a `4:3` safe area while expanding background layers).
   - Native HD texture, font, and Xbox/PlayStation button-prompt replacement hooks.
-- **Full-playthrough coverage notes:** Boot, Opening (idle + skip), Title/Main Menu, Name Entry, Prologue (start + skip), Day 1/2 gameplay, Settings, and `SaveMenu`/`LoadMenu` round-trips are verified; late-game route endings/credits (`Ending new scriptMain`) and the in-game memory-card delete UI remain to be exercised during full playthroughs.
+- **Playthrough & late-game verification:** All 18 native `K2_Script` primitive classes (108/108 game primitives) are statically verified in `generated/ee/register_functions.cpp`. Runtime verification covers Boot, Opening, Title/Main Menu, Name Entry, Prologue, Day 1 → Day 2+ core loop (`RoomMenu`, `SelectMap`, `kounai`, `DeckEdit`/`TopicIcon`, `houkago`, `gekou`), Settings, `SaveMenu`/`LoadMenu` round-trips, `Succession` (Carry Over), late-game Kiss/Confession/FEV/JEV/Kisekae/Tobibako events (`MAO_KOK_A`, `MIT_KOK_B`, `PLY_KOK_A`, `ASU_FEV`, `PLY_JEV`, `MAO_KIS_A`), and full route endings (`Ending` + `StaffRoll` + `EndingPicture` + `setClear` + `EPILOGUE`). (`MemoryCard` in `SCRIPT.IMG` has no in-game delete primitive; only save/load/format/old-data succession exist.)

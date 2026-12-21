@@ -36,6 +36,7 @@ namespace
     PS2Runtime::RecompiledFunction g_originalThrow = nullptr;
     PS2Runtime::RecompiledFunction g_originalStringFromCStr = nullptr;
     PS2Runtime::RecompiledFunction g_originalPoolAlloc = nullptr;
+    PS2Runtime::RecompiledFunction g_originalVmSend = nullptr;
 
     uint32_t readGuestU32(uint8_t *rdram, uint32_t address)
     {
@@ -508,27 +509,43 @@ namespace
         {
             static const char *padPath = std::getenv("PS2X_PAD_FILE");
             uint32_t mask = 0u;
+            unsigned lx = 0x80u, ly = 0x80u, rx = 0x80u, ry = 0x80u;
             if (FILE *f = std::fopen(padPath, "r"))
             {
-                char buf[32] = {0};
+                char buf[96] = {0};
                 (void)std::fread(buf, 1, sizeof(buf) - 1u, f);
                 std::fclose(f);
-                mask = static_cast<uint32_t>(std::strtoul(buf, nullptr, 0)) & 0xFFFFu;
+                unsigned m = 0u;
+                const int n = std::sscanf(buf, "%x %x %x %x %x", &m, &lx, &ly, &rx, &ry);
+                if (n >= 1)
+                    mask = m & 0xFFFFu;
+                if (n < 2) lx = 0x80u;
+                if (n < 3) ly = 0x80u;
+                if (n < 4) rx = 0x80u;
+                if (n < 5) ry = 0x80u;
             }
             const uint16_t libpadMask =
                 static_cast<uint16_t>(((mask & 0xFFu) << 8) | ((mask >> 8) & 0xFFu));
             ps2_stubs::setPadOverrideState(static_cast<uint16_t>(0xFFFFu & ~libpadMask),
-                                           0x80u, 0x80u, 0x80u, 0x80u);
-            static uint32_t lastMask = 0xFFFFFFFFu;
+                                           static_cast<uint8_t>(lx & 0xFFu),
+                                           static_cast<uint8_t>(ly & 0xFFu),
+                                           static_cast<uint8_t>(rx & 0xFFu),
+                                           static_cast<uint8_t>(ry & 0xFFu));
+            static uint64_t lastPacked = ~0ull;
             static uint32_t fileLogs = 0u;
-            if (mask != lastMask)
+            const uint64_t packed = (static_cast<uint64_t>(mask) << 32) |
+                                    (static_cast<uint64_t>(lx & 0xFFu) << 24) |
+                                    (static_cast<uint64_t>(ly & 0xFFu) << 16) |
+                                    (static_cast<uint64_t>(rx & 0xFFu) << 8) |
+                                    static_cast<uint64_t>(ry & 0xFFu);
+            if (packed != lastPacked)
             {
-                lastMask = mask;
-                if (fileLogs < 40u)
+                lastPacked = packed;
+                if (fileLogs < 80u)
                 {
                     ++fileLogs;
-                    std::fprintf(stderr, "[padfile] mask=0x%04X ra=0x%08X\n",
-                                 mask, getRegU32(ctx, 31));
+                    std::fprintf(stderr, "[padfile] mask=0x%04X lx=0x%02X ly=0x%02X rx=0x%02X ry=0x%02X ra=0x%08X\n",
+                                 mask, lx & 0xFFu, ly & 0xFFu, rx & 0xFFu, ry & 0xFFu, getRegU32(ctx, 31));
                 }
             }
             if (original)
@@ -666,6 +683,168 @@ namespace
     void kimiKissTraceThrow(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         logAbortSiteAndForward("__throw(0x15DD28)", rdram, ctx, runtime, g_originalThrow);
+    }
+
+    // [kimikiss-recomp] Opt-in mid/late-game smoke test hook on K2_Script bytecode
+    // send (0x00114F4C). Only installed when PS2X_SMOKE_EVENT or PS2X_SMOKE_TRACE
+    // is set; zero impact on normal play.
+    //   PS2X_SMOKE_EVENT=char,type,sub  redirects GameMain>>prolog's execEvent(0,0,1)
+    //                                   once to execEvent(char,type,sub).
+    //   PS2X_SMOKE_TRACE=1              logs high-level K2_Script scene/day milestones.
+    struct SmokeEventSpec
+    {
+        bool enabled = false;
+        bool fired = false;
+        int charId = 0;
+        int eventType = 0;
+        int subId = 1;
+    };
+
+    SmokeEventSpec g_smokeEvent{};
+    bool g_smokeTrace = false;
+
+    void readK2SymbolName(uint8_t *rdram, uint32_t sym, char *out, size_t outSize)
+    {
+        if (!out || outSize == 0u)
+            return;
+        out[0] = '\0';
+        if (!rdram || sym == 0u || (sym & 1u) != 0u || sym + 0x10u >= PS2_RAM_SIZE)
+            return;
+
+        uint32_t chars = readGuestU32(rdram, sym + 0x0Cu);
+        uint32_t len = readGuestU32(rdram, sym + 0x08u);
+        if (chars == 0u || chars + 4u >= PS2_RAM_SIZE || readGuestU8(rdram, chars) == 0u)
+        {
+            const uint32_t block = readGuestU32(rdram, sym + 0x08u);
+            if (block != 0u && block + 8u < PS2_RAM_SIZE)
+            {
+                const uint32_t str = readGuestU32(rdram, block + 4u);
+                if (str != 0u && str + 0x10u < PS2_RAM_SIZE)
+                {
+                    chars = readGuestU32(rdram, str + 0x0Cu);
+                    len = readGuestU32(rdram, str + 0x08u);
+                }
+            }
+        }
+        if (chars == 0u || chars >= PS2_RAM_SIZE)
+            return;
+        const size_t maxLen = std::min<size_t>(outSize - 1u, (len > 0u && len < outSize) ? len : (outSize - 1u));
+        size_t i = 0u;
+        for (; i < maxLen && chars + i < PS2_RAM_SIZE; ++i)
+        {
+            const uint8_t ch = readGuestU8(rdram, chars + static_cast<uint32_t>(i));
+            if (ch == 0u)
+                break;
+            out[i] = (ch >= 0x20u && ch < 0x7Fu) ? static_cast<char>(ch) : '?';
+        }
+        out[i] = '\0';
+    }
+
+    void kimiKissSmokeVmSend(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (ctx && ctx->pc == 0x00114F4Cu && rdram)
+        {
+            const uint32_t frame = getRegU32(ctx, 4);
+            const uint32_t sym = getRegU32(ctx, 5);
+            const uint32_t argc = getRegU32(ctx, 6);
+            char sel[48] = {0};
+            readK2SymbolName(rdram, sym, sel, sizeof(sel));
+
+            if (sel[0] != '\0')
+            {
+                if (std::strcmp(sel, "execEvent") == 0 && argc == 3u && frame != 0u)
+                {
+                    const uint32_t sp = readGuestU32(rdram, frame + 0x24u);
+                    if (sp >= 12u && sp + 4u < PS2_RAM_SIZE)
+                    {
+                        const uint32_t a0 = readGuestU32(rdram, sp - 8u);
+                        const uint32_t a1 = readGuestU32(rdram, sp - 4u);
+                        const uint32_t a2 = readGuestU32(rdram, sp);
+                        const int c0 = ((a0 & 1u) != 0u) ? static_cast<int>(static_cast<int32_t>(a0) >> 1) : -1;
+                        const int t0 = ((a1 & 1u) != 0u) ? static_cast<int>(static_cast<int32_t>(a1) >> 1) : -1;
+                        const int s0 = ((a2 & 1u) != 0u) ? static_cast<int>(static_cast<int32_t>(a2) >> 1) : -1;
+                        if (g_smokeEvent.enabled && !g_smokeEvent.fired)
+                        {
+                            g_smokeEvent.fired = true;
+                            writeGuestU32(rdram, sp - 8u, static_cast<uint32_t>((g_smokeEvent.charId << 1) | 1));
+                            writeGuestU32(rdram, sp - 4u, static_cast<uint32_t>((g_smokeEvent.eventType << 1) | 1));
+                            writeGuestU32(rdram, sp, static_cast<uint32_t>((g_smokeEvent.subId << 1) | 1));
+                            std::fprintf(stderr,
+                                         "[smoke] redirected execEvent(%d, %d, %d) -> execEvent(%d, %d, %d)\n",
+                                         c0, t0, s0,
+                                         g_smokeEvent.charId, g_smokeEvent.eventType, g_smokeEvent.subId);
+                            std::fflush(stderr);
+                        }
+                        else if (g_smokeTrace || g_smokeEvent.enabled)
+                        {
+                            std::fprintf(stderr, "[smoke] execEvent(%d, %d, %d)\n", c0, t0, s0);
+                            std::fflush(stderr);
+                        }
+                    }
+                }
+                else if (g_smokeTrace || g_smokeEvent.enabled)
+                {
+                    // Log key mid/late-game lifecycle transitions (bounded).
+                    static uint32_t milestoneLogs = 0u;
+                    const bool isMilestone =
+                        (std::strcmp(sel, "makeMenu") == 0) ||
+                        (std::strcmp(sel, "prolog") == 0) ||
+                        (std::strcmp(sel, "mainLoop") == 0) ||
+                        (std::strcmp(sel, "roomManu") == 0) ||
+                        (std::strcmp(sel, "toukou") == 0) ||
+                        (std::strcmp(sel, "kounai") == 0) ||
+                        (std::strcmp(sel, "houkago") == 0) ||
+                        (std::strcmp(sel, "gekou") == 0) ||
+                        (std::strcmp(sel, "holiday") == 0) ||
+                        (std::strcmp(sel, "matchingTalk") == 0) ||
+                        (std::strcmp(sel, "nextDay") == 0) ||
+                        (std::strcmp(sel, "END_OP") == 0) ||
+                        (std::strcmp(sel, "EPI_HANTEI") == 0) ||
+                        (std::strcmp(sel, "EPILOGUE") == 0) ||
+                        (std::strcmp(sel, "FIN") == 0) ||
+                        (std::strcmp(sel, "preLoadSub") == 0) ||
+                        (std::strcmp(sel, "setClear") == 0) ||
+                        (std::strcmp(sel, "setAlbum") == 0) ||
+                        (std::strcmp(sel, "showPage") == 0) ||
+                        (std::strcmp(sel, "selectPicture") == 0) ||
+                        (std::strcmp(sel, "confirmation") == 0) ||
+                        (std::strcmp(sel, "checkAlbumAll") == 0) ||
+                        (std::strcmp(sel, "numOfClear") == 0) ||
+                        (std::strcmp(sel, "makeSystemData") == 0) ||
+                        (std::strcmp(sel, "writeSystemData") == 0) ||
+                        (std::strcmp(sel, "writeAllData") == 0) ||
+                        (std::strcmp(sel, "readShioriBody") == 0) ||
+                        (std::strcmp(sel, "setTension") == 0) ||
+                        (std::strcmp(sel, "setMouth") == 0) ||
+                        (std::strcmp(sel, "analog") == 0) ||
+                        (std::strcmp(sel, "actuator") == 0);
+                    if (isMilestone && milestoneLogs < 240u)
+                    {
+                        // Throttle noisy per-frame selectors (analog/actuator/setMouth).
+                        static uint32_t analogHits = 0u;
+                        static uint32_t actuatorHits = 0u;
+                        static uint32_t mouthHits = 0u;
+                        bool emit = true;
+                        if (std::strcmp(sel, "analog") == 0)
+                            emit = (++analogHits <= 3u || (analogHits % 120u) == 0u);
+                        else if (std::strcmp(sel, "actuator") == 0)
+                            emit = (++actuatorHits <= 10u || (actuatorHits % 30u) == 0u);
+                        else if (std::strcmp(sel, "setMouth") == 0)
+                            emit = (++mouthHits <= 3u || (mouthHits % 200u) == 0u);
+                        if (emit)
+                        {
+                            ++milestoneLogs;
+                            std::fprintf(stderr, "[smoke] send #%s (argc=%u)\n", sel, argc);
+                            std::fflush(stderr);
+                        }
+                    }
+                }
+            }
+        }
+        if (g_originalVmSend)
+        {
+            g_originalVmSend(rdram, ctx, runtime);
+        }
     }
 
     // [kimikiss-recomp] Portable ISO auto-discovery helper: checks config/PS2X_ISO
@@ -975,6 +1154,29 @@ namespace
             runtime.replaceFunction(0x00156930u, kimiKissTraceUnexpected);
             runtime.replaceFunction(0x00156B80u, kimiKissTracePureVirtual);
             runtime.replaceFunction(0x0015DD28u, kimiKissTraceThrow);
+        }
+
+        // [kimikiss-recomp] Opt-in mid/late-game smoke harness (zero effect when unset).
+        g_smokeEvent = SmokeEventSpec{};
+        g_smokeTrace = std::getenv("PS2X_SMOKE_TRACE") != nullptr;
+        if (const char *evSpec = std::getenv("PS2X_SMOKE_EVENT"))
+        {
+            int c = 0, t = 0, s = 1;
+            const int parsed = std::sscanf(evSpec, "%d,%d,%d", &c, &t, &s);
+            if (parsed >= 2)
+            {
+                g_smokeEvent.enabled = true;
+                g_smokeEvent.charId = c;
+                g_smokeEvent.eventType = t;
+                g_smokeEvent.subId = (parsed >= 3) ? s : 1;
+                std::fprintf(stderr, "[smoke] armed PS2X_SMOKE_EVENT=%d,%d,%d\n",
+                             g_smokeEvent.charId, g_smokeEvent.eventType, g_smokeEvent.subId);
+            }
+        }
+        if (g_smokeEvent.enabled || g_smokeTrace)
+        {
+            g_originalVmSend = runtime.lookupFunction(0x00114F4Cu);
+            runtime.replaceFunction(0x00114F4Cu, kimiKissSmokeVmSend);
         }
     }
 }

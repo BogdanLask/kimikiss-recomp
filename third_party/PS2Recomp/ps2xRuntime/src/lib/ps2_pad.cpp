@@ -519,6 +519,21 @@ void PSPadBackend::pollHostInput(void *glfwWindow, bool blockMouse, bool blockKe
                         if (glfwGetKey(win, entry.hostKey) == GLFW_PRESS)
                             buttons = static_cast<uint16_t>(buttons & ~entry.ps2Mask);
                     }
+
+                    // [kimikiss-recomp] Dedicated I/J/K/L Left Stick mapping for keyboard-only
+                    // players during the 7 *_FEV / PLY_JEV interactive camera scenes (separate
+                    // from WASD/Arrows D-Pad zoom). Only applies when gamepad Left Stick is centered.
+                    if (lx == kPadStickCenter && ly == kPadStickCenter)
+                    {
+                        float kx = 0.0f;
+                        float ky = 0.0f;
+                        if (glfwGetKey(win, GLFW_KEY_L) == GLFW_PRESS) kx += 1.0f;
+                        if (glfwGetKey(win, GLFW_KEY_J) == GLFW_PRESS) kx -= 1.0f;
+                        if (glfwGetKey(win, GLFW_KEY_K) == GLFW_PRESS) ky += 1.0f;
+                        if (glfwGetKey(win, GLFW_KEY_I) == GLFW_PRESS) ky -= 1.0f;
+                        if (kx != 0.0f) lx = axisToByte(kx);
+                        if (ky != 0.0f) ly = axisToByte(ky);
+                    }
                 }
 
                 if (cfg.mouseEnabled && !blockMouse)
@@ -628,6 +643,19 @@ void PSPadBackend::pollHostInput(void *glfwWindow, bool blockMouse, bool blockKe
                     {
                         buttons = static_cast<uint16_t>(buttons & ~entry.ps2Mask);
                     }
+                }
+
+                // [kimikiss-recomp] Dedicated I/J/K/L Left Stick mapping (mirrors GLFW path).
+                if (lx == kPadStickCenter && ly == kPadStickCenter)
+                {
+                    float kx = 0.0f;
+                    float ky = 0.0f;
+                    if (IsKeyDown(KEY_L)) kx += 1.0f;
+                    if (IsKeyDown(KEY_J)) kx -= 1.0f;
+                    if (IsKeyDown(KEY_K)) ky += 1.0f;
+                    if (IsKeyDown(KEY_I)) ky -= 1.0f;
+                    if (kx != 0.0f) lx = axisToByte(kx);
+                    if (ky != 0.0f) ly = axisToByte(ky);
                 }
             }
 

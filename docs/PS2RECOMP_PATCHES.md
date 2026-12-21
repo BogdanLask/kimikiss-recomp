@@ -58,7 +58,7 @@ Conventions:
 | File(s) | Change | Reason |
 |---|---|---|
 | `ps2xRuntime/include/runtime/ps2_host_audio.h`, `src/lib/ps2_host_audio.cpp` | Lock-free 48 kHz stereo SPSC ring + miniaudio stream, master volume, mute, mute-when-unfocused, optional WAV dump tap | Smooth non-blocking SPU2/ADX/AHX playback |
-| `ps2xRuntime/include/runtime/ps2_pad.h`, `src/lib/ps2_pad.cpp`, `src/lib/Kernel/Stubs/Pad.cpp` | Big-endian `scePadRead` packing, GLFW keyboard + auto-detect gamepad polling, focus guard, `swap_ab`, `stick_to_dpad` + deadzone, analog `LT`/`RT` threshold, `scePadSetActAlign`/`scePadSetActDirect` -> XInput rumble, opt-in VN mouse | Full PC keyboard/controller/rumble/mouse support |
+| `ps2xRuntime/include/runtime/ps2_pad.h`, `src/lib/ps2_pad.cpp`, `src/lib/Kernel/Stubs/Pad.cpp` | Big-endian `scePadRead` packing, GLFW keyboard (`I/J/K/L` Left Stick for `*_FEV`/`PLY_JEV`) + auto-detect gamepad polling, focus guard, `swap_ab`, `stick_to_dpad` + deadzone, analog `LT`/`RT` threshold, `scePadSetActAlign`/`scePadSetActDirect` -> XInput rumble, opt-in VN mouse | Full PC keyboard/controller/rumble/mouse support |
 | `ps2xRuntime/include/runtime/ps2_host_config.h`, `src/lib/ps2_host_config.cpp` | Persistent `kimikiss.ini` (`PS2HostConfig`), dynamic `xinput1_4.dll` rumble bridge, Win32 foreground focus check, `WM_ENTERSIZEMOVE`/`WM_TIMER` live resize render hook | Persistent settings, focus safety, smooth window drag/resize |
 | `ps2xRuntime/include/ps2_debug_panel.h`, `src/lib/ps2_debug_panel.cpp`, `src/main.cpp` | `imgui_impl_glfw` + `imgui_impl_vulkan` overlays: `F2` / `Alt+O` end-user PC Settings and `F1` developer debugger (retaining `rlImGui` on `PS2X_GS=cpu`) | Live in-game settings and debugging |
 
