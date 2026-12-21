@@ -32,7 +32,7 @@ You only need two free developer tools installed once so your PC can compile the
 
 Then:
 
-1. Download or clone this repository (`git clone <repo-url>` or GitHub *Code → Download ZIP*).
+1. Download or clone this repository (`git clone https://github.com/BogdanLask/kimikiss-recomp` or GitHub *Code → Download ZIP*).
 2. Double-click **`KimiKissLauncher.bat`** in the project root (no extra software needed to open the launcher).
 3. On the **Home & Setup** tab:
    - Confirm **C++ Build Tools + CMake** and **Vulkan SDK** show `OK` (if either is missing, use the built-in download buttons and click **Refresh Checks** once installed).
