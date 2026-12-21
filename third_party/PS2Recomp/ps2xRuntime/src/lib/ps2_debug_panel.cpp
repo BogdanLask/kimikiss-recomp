@@ -2744,7 +2744,7 @@ namespace
                     ImGui::BulletText("Circle (Confirm): Z or Enter | Cross (Cancel): X, Esc, or Backspace");
                     ImGui::BulletText("Square / Triangle: C / V | L1 / R1: Q / E | L2 / R2: 1 / 3");
                     ImGui::BulletText("Start / Select: Space / Tab | L3 / R3: Left / Right Ctrl");
-                    ImGui::BulletText("Hotkeys: F2 / Alt+O Settings | F1 Debugger | F9 Filter | F10 Aspect | F11 Fullscreen");
+                    ImGui::BulletText("Hotkeys: F2 / Alt+O Settings | F1 Debugger | F9 Filter | F10 Aspect | F11 Fullscreen | Alt+F4 Exit");
                 }
 
                 ImGui::EndTabItem();
@@ -2859,6 +2859,19 @@ namespace
             std::snprintf(s_modDirBuf, sizeof(s_modDirBuf), "%s", runtime.hostConfig().modDir.c_str());
         }
         ImGui::SameLine();
+        {
+            const float exitBtnWidth = ImGui::CalcTextSize("Exit Game").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            const float avail = ImGui::GetContentRegionAvail().x;
+            if (avail > exitBtnWidth + 8.0f)
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - exitBtnWidth);
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.18f, 0.22f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.76f, 0.24f, 0.29f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.50f, 0.14f, 0.17f, 1.0f));
+            if (ImGui::Button("Exit Game"))
+                ImGui::OpenPopup("Exit KimiKiss?##ConfirmExit");
+            ImGui::PopStyleColor(3);
+        }
+
         if (ImGui::GetTime() < s_savedBannerUntil)
         {
             if (s_saveFailed)
@@ -2868,7 +2881,31 @@ namespace
         }
         else
         {
-            ImGui::TextDisabled("Changes auto-save to kimikiss.ini on exit");
+            ImGui::TextDisabled("Changes auto-save to kimikiss.ini on exit  |  Alt+F4 also exits");
+        }
+
+        if (ImGui::BeginPopupModal("Exit KimiKiss?##ConfirmExit", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+        {
+            ImGui::TextUnformatted("Exit KimiKiss: EbiKore+?");
+            ImGui::TextDisabled("Any unsaved in-game progress will be lost.");
+            ImGui::Spacing();
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.18f, 0.22f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.76f, 0.24f, 0.29f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.50f, 0.14f, 0.17f, 1.0f));
+            if (ImGui::Button("Yes, Exit", ImVec2(110.0f, 0.0f)))
+            {
+                ImGui::CloseCurrentPopup();
+                runtime.requestStop();
+#if defined(PS2X_ENABLE_VULKAN) && !defined(__ANDROID__)
+                if (runtime.isVulkanSwapchainActive() && runtime.hostGlfwWindow() != nullptr)
+                    glfwSetWindowShouldClose(static_cast<GLFWwindow *>(runtime.hostGlfwWindow()), GLFW_TRUE);
+#endif
+            }
+            ImGui::PopStyleColor(3);
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel", ImVec2(110.0f, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape))
+                ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
         }
 
         ImGui::End();

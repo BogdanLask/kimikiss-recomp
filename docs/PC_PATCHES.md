@@ -41,7 +41,7 @@
 ## 3. Configuration, Audio QoL & Windows Launcher
 
 - **Persistent `kimikiss.ini` (`PS2HostConfig`):** Stored next to the executable (or at `PS2X_CONFIG=<path>`), covering `[display]`, `[audio]`, `[controller]`, `[mouse]`, `[paths]`, and `[mods]`. Precedence: explicit `PS2X_*` environment variables > `kimikiss.ini` > authentic PS2 defaults. Only written when explicitly saved or changed via UI/hotkeys.
-- **End-user PC Settings overlay (`F2` / `Alt+O`):** Four-tab ImGui window (**Display**, **Controller & Mouse**, **Audio**, **Paths & Mods**), separate from the **`F1`** developer debugger.
+- **End-user PC Settings overlay (`F2` / `Alt+O`):** Four-tab ImGui window (**Display**, **Controller & Mouse**, **Audio**, **Paths & Mods**) with a confirmed **Exit Game** button for fullscreen/keyboard play, separate from the **`F1`** developer debugger.
 - **Audio QoL (`PS2HostAudio`):** Lock-free master volume (`0–100%`), mute toggle, and mute-when-unfocused (without affecting raw `PS2X_DUMP_AUDIO` WAV captures).
 - **Portable ISO & save discovery:** Auto-discovers ISO paths via `PS2X_ISO` -> `kimikiss.ini` `iso_path` -> config/cwd/ELF directories, and supports configurable save paths (`PS2X_SAVE_DIR` / `save_dir`).
 - **Windows WPF Launcher (`KimiKissLauncher.bat` / `tools/launcher.ps1`):** Zero-dependency setup, build, settings, optional on-demand English xdelta patch helper, dynamic window/header icon extracted from the selected ISO's PS2 save icon (`GRAPH/GRAPH0.ARC` → `mc_icon/kimikiss.ico`, cached in gitignored `out/launcher_cache/kimikiss_icon.png`, with an original vector fallback before ISO selection), and launch UI.

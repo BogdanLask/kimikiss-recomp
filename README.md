@@ -78,6 +78,7 @@ Three ways to use it (after completing the initial build with your clean Japanes
 | **`F9`** | Cycle scaling filter (`Nearest` / `Bilinear` / `Sharp-Bilinear` / `Bicubic`) |
 | **`F10`** | Cycle aspect ratio (`4:3 DAR` / `Integer` / `16:9 Crop` / `16:9 Stretch`) |
 | **`F11`** or **`Alt+Enter`** | Toggle fullscreen |
+| **`Alt+F4`** or **`F2` → Exit Game** | Cleanly exit the game (auto-saves `kimikiss.ini`) |
 | **`F1`** | Open / close developer **Runtime Debugger** |
 
 ---
