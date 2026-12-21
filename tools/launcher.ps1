@@ -1202,27 +1202,36 @@ $script:pendingPatchedIso = ""
 $script:iconSourceIso = ""
 
 function New-FallbackLauncherIcon {
-    $dv = New-Object System.Windows.Media.DrawingVisual
-    $dc = $dv.RenderOpen()
-    $bgBrush = New-Object System.Windows.Media.LinearGradientBrush(
-        [System.Windows.Media.Color]::FromRgb(235, 92, 132),
-        [System.Windows.Media.Color]::FromRgb(166, 59, 91),
-        45.0)
-    $pen = New-Object System.Windows.Media.Pen([System.Windows.Media.Brushes]::White, 3.0)
-    $dc.DrawRoundedRectangle($bgBrush, $pen, (New-Object System.Windows.Rect(6, 6, 116, 116)), 26, 26)
-    $tf = New-Object System.Windows.Media.Typeface(
-        (New-Object System.Windows.Media.FontFamily("Segoe UI")),
-        [System.Windows.FontStyles]::Normal,
-        [System.Windows.FontWeights]::Bold,
-        [System.Windows.FontStretches]::Normal)
-    $ft = New-Object System.Windows.Media.FormattedText(
-        "K", $Inv, [System.Windows.FlowDirection]::LeftToRight, $tf, 74, [System.Windows.Media.Brushes]::White)
-    $dc.DrawText($ft, (New-Object System.Windows.Point((128 - $ft.Width) / 2.0, (128 - $ft.Height) / 2.0 - 2.0)))
-    $dc.Close()
-    $rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap(128, 128, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
-    $rtb.Render($dv)
-    $rtb.Freeze()
-    return $rtb
+    try {
+        $dv = New-Object System.Windows.Media.DrawingVisual
+        $dc = $dv.RenderOpen()
+        $c1 = [System.Windows.Media.Color]::FromRgb(235, 92, 132)
+        $c2 = [System.Windows.Media.Color]::FromRgb(166, 59, 91)
+        $bgBrush = New-Object System.Windows.Media.LinearGradientBrush -ArgumentList @($c1, $c2, 45.0)
+        $pen = New-Object System.Windows.Media.Pen -ArgumentList @([System.Windows.Media.Brushes]::White, 3.0)
+        $rect = New-Object System.Windows.Rect -ArgumentList @(6.0, 6.0, 116.0, 116.0)
+        $dc.DrawRoundedRectangle($bgBrush, $pen, $rect, 26.0, 26.0)
+        $ff = New-Object System.Windows.Media.FontFamily -ArgumentList @("Segoe UI")
+        $tf = New-Object System.Windows.Media.Typeface -ArgumentList @(
+            $ff,
+            [System.Windows.FontStyles]::Normal,
+            [System.Windows.FontWeights]::Bold,
+            [System.Windows.FontStretches]::Normal)
+        $ft = New-Object System.Windows.Media.FormattedText -ArgumentList @(
+            "K", $Inv, [System.Windows.FlowDirection]::LeftToRight, $tf, 74.0, [System.Windows.Media.Brushes]::White)
+        $px = (128.0 - $ft.Width) / 2.0
+        $py = (128.0 - $ft.Height) / 2.0 - 2.0
+        $pt = New-Object System.Windows.Point -ArgumentList @($px, $py)
+        $dc.DrawText($ft, $pt)
+        $dc.Close()
+        $rtb = New-Object System.Windows.Media.Imaging.RenderTargetBitmap -ArgumentList @(
+            128, 128, 96, 96, [System.Windows.Media.PixelFormats]::Pbgra32)
+        $rtb.Render($dv)
+        $rtb.Freeze()
+        return $rtb
+    } catch {
+        return $null
+    }
 }
 
 function Update-LauncherIcon([string]$isoPath) {
@@ -1258,8 +1267,10 @@ function Update-LauncherIcon([string]$isoPath) {
     if (-not $bmp) {
         $bmp = New-FallbackLauncherIcon
     }
-    $window.Icon = $bmp
-    if ($controls.ImgHeaderIcon) { $controls.ImgHeaderIcon.Source = $bmp }
+    if ($bmp) {
+        $window.Icon = $bmp
+        if ($controls.ImgHeaderIcon) { $controls.ImgHeaderIcon.Source = $bmp }
+    }
 }
 
 function Append-Log([string]$msg) {
@@ -1627,14 +1638,25 @@ $window.Add_Closing({
 })
 
 # Initialize UI from kimikiss.ini
-Sync-ConfigToUi $script:currentConfig
-Refresh-AllStatus
+try {
+    Sync-ConfigToUi $script:currentConfig
+    Refresh-AllStatus
 
-if ($SelfTest) {
-    $pre = Detect-Prerequisites
-    Write-Output "SELFTEST_OK: VS=$($pre.VsFound) ($($pre.VsDetail)) | VK=$($pre.VkFound) ($($pre.VkDetail)) | Runner=$($pre.RunnerBuilt) | Ini=$IniPath"
-    $timer.Stop()
-    exit 0
+    if ($SelfTest) {
+        $pre = Detect-Prerequisites
+        Write-Output "SELFTEST_OK: VS=$($pre.VsFound) ($($pre.VsDetail)) | VK=$($pre.VkFound) ($($pre.VkDetail)) | Runner=$($pre.RunnerBuilt) | Icon=$($window.Icon -ne $null) | Ini=$IniPath"
+        $timer.Stop()
+        exit 0
+    }
+
+    [void]$window.ShowDialog()
+} catch {
+    if ($SelfTest) {
+        Write-Error $_
+        exit 1
+    }
+    [System.Windows.MessageBox]::Show(
+        "KimiKiss Launcher encountered an unexpected error:`r`n`r`n$_`r`n`r`n$($_.ScriptStackTrace)",
+        "KimiKiss Launcher Error", "OK", "Error") | Out-Null
+    exit 1
 }
-
-[void]$window.ShowDialog()
