@@ -53,7 +53,7 @@ Three ways to use it (after completing the initial build with your clean Japanes
 2. **Pre-Patched ISO (`KimiKiss_EN.iso`):** If you already patched your ISO yourself, select `KimiKiss_EN.iso` in the Launcher (or in-game under **`F2` → Paths & Mods → Custom ISO Path**).
 3. **Loose Mod Files (`mods/`):** Drop modified disc files (`SCRIPT.IMG`, `SLPS_258.50`, `GRAPH/GRAPH0.ARC`, `GRAPH/GRAPH0.PAC`, etc.) into a `mods\` folder next to `ps2EntryRunner.exe` (or set **Mod Directory** in the Launcher / `F2`).
 
-> **Note on saves:** Saves (`mc0/BISLPS-25850/`) are kept outside the build tree when using the Launcher (`.local\mc0` by default, or any custom folder you choose). You can also enable **Separate Save Folder (`mc0_mod`)** in the Launcher or `F2 → Paths & Mods` to keep Japanese and English/modded saves isolated.
+> **Note on saves:** Saves (`mc0/BISLPS-25850/`) are kept outside the build tree when using the Launcher (`.local\mc0` by default, or any custom folder you choose). **Separate Save Folder (`mc0_mod`)** is enabled by default so Japanese and English/modded saves stay isolated; if you disable it and reuse a save folder where the Japanese version created System Data first, some data stored inside System Data (such as default Topic Bag names) will remain in Japanese even when starting a New Game in English.
 
 ---
 

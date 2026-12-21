@@ -58,7 +58,7 @@ Native, opt-in support for [BrokenMesh/KimiKiss_AI_Translation](https://github.c
   - **D-041 (draw packet pool overflow guard, `0x001003C0`):** Catches `v0 == 0` overflows from the five draw-manager allocators (`0x17E468`..`0x17EA08`), recycles the tracking node to its free list, and routes `<=0x1000`-byte requests to an unlinked scratch sink.
   - **D-035 (`.data` sprite table `0x001DF1F0` & icon title `0x002B26C8`):** Syncs resized 152x36-byte UI sprite records and the 40-byte save title string directly into guest RDRAM.
   - Controlled via `[mods] en_compat = auto|on|off` (`PS2X_EN_COMPAT`).
-- **Save isolation:** Shares `mc0/BISLPS-25850/` by default, or redirects to `mc0_mod` when `[mods] separate_mod_saves = true` (`PS2X_MOD_SAVES=1`).
+- **Save isolation:** Uses `mc0/BISLPS-25850/` for vanilla JP and redirects modded/English play to `mc0_mod` by default (`[mods] separate_mod_saves = true`, `PS2X_MOD_SAVES=0|1`) so JP System Data (such as Japanese default Topic Bag names) does not bleed into English playthroughs.
 
 ## 5. Deferred Stretch Goals & Verification Notes
 

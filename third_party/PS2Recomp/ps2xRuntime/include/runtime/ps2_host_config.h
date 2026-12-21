@@ -49,7 +49,7 @@ struct PS2HostConfig
     // [mods]
     std::string modDir;
     PS2EnCompatMode enCompatMode = PS2EnCompatMode::Auto;
-    bool separateModSaves = false;
+    bool separateModSaves = true;
 
     // Returns the resolved path of the INI file (PS2X_CONFIG env override, or
     // <exe_dir>/kimikiss.ini).

@@ -565,7 +565,7 @@ function New-DefaultConfig {
         save_dir           = ""
         mod_dir            = ""
         en_compat          = "auto"
-        separate_mod_saves = $false
+        separate_mod_saves = $true
     }
 }
 
@@ -1129,7 +1129,10 @@ function Detect-Prerequisites {
                     <ComboBoxItem Content="Off (Original JP Code Only)" Tag="off"/>
                   </ComboBox>
                 </DockPanel>
-                <CheckBox x:Name="ChkSepModSaves" Content="Separate Save Folder for Modded / English Play (mc0_mod)"/>
+                <CheckBox x:Name="ChkSepModSaves" Content="Separate Save Folder for Modded / English Play (mc0_mod)"
+                          ToolTip="Recommended: sharing a save folder where the JP version created System Data first will keep some saved text (like default Topic Bag names) in Japanese."/>
+                <TextBlock Text="Note: Sharing a save folder initialized by the JP ISO keeps some System Data text (e.g. Topic Bag names) in Japanese."
+                           Foreground="#9AA4B2" FontSize="11" TextWrapping="Wrap" Margin="20,0,0,4"/>
               </StackPanel>
             </GroupBox>
 
